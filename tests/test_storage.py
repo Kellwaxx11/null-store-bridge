@@ -1,0 +1,75 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+from storage import BridgeStore
+
+
+def test_json_migration_preserves_existing_index_and_metadata(tmp_path):
+    (tmp_path / "_index_example.json").write_text(
+        json.dumps({"42": ["Example Game", "1.25 GB"]}), encoding="utf-8"
+    )
+    (tmp_path / "_meta_example.json").write_text(
+        json.dumps({"42": {"fields": {"Game version": "1.02"}, "description": "Details"}}),
+        encoding="utf-8",
+    )
+    store = BridgeStore(str(tmp_path))
+
+    store.migrate_json_once({"example": {}}, str(tmp_path))
+
+    assert store.load_index("example") == {"42": ["Example Game", "1.25 GB"]}
+    meta = store.load_meta("example")["42"]
+    assert meta["fields"] == {"Game version": "1.02"}
+    assert meta["description"] == "Details"
+    assert meta["_updated_at"] == 0
+
+
+def test_metadata_saves_merge_fields_without_losing_description(tmp_path):
+    first = BridgeStore(str(tmp_path))
+    second = BridgeStore(str(tmp_path))
+    first.save_meta("example", "42", {"Game version": "1.02"}, ["CUSA12345"], "", "")
+    second.save_meta("example", "42", {"Region": "EUR"}, [], "Description", "Example")
+
+    saved = first.load_meta("example")["42"]
+    assert saved["fields"] == {"Game version": "1.02", "Region": "EUR"}
+    assert saved["cusa"] == ["CUSA12345"]
+    assert saved["description"] == "Description"
+    assert saved["topic_title"] == "Example"
+
+
+def test_refresh_jobs_are_claimed_and_retried_with_delay(tmp_path):
+    store = BridgeStore(str(tmp_path))
+    store.enqueue("example", "42", "topic")
+
+    job = store.claim_job()
+    assert job == {"site": "example", "iid": "42", "kind": "topic", "attempts": 0}
+    assert store.claim_job() is None
+    store.finish_job(job, "temporary upstream failure")
+    assert store.job_exists("example", "42", "topic")
+    store.enqueue("example", "42", "topic")
+    assert store.claim_job() is None
+
+    store.finish_job({**job, "attempts": 1})
+    assert not store.job_exists("example", "42", "topic")
+
+
+def test_source_refresh_state_is_persisted(tmp_path):
+    store = BridgeStore(str(tmp_path))
+    store.update_state("example", latest_success=123, deep_page=4)
+
+    reopened = BridgeStore(str(tmp_path))
+    assert reopened.get_state("example") == {"latest_success": 123, "deep_page": 4}
+
+
+def test_concurrent_metadata_updates_do_not_drop_fields(tmp_path):
+    stores = [BridgeStore(str(tmp_path)) for _ in range(4)]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(
+            lambda pair: pair[0].save_meta(
+                "example", "42", {f"field-{pair[1]}": str(pair[1])}, [], "", ""
+            ),
+            zip(stores, range(4)),
+        ))
+
+    fields = stores[0].load_meta("example")["42"]["fields"]
+    assert fields == {f"field-{i}": str(i) for i in range(4)}

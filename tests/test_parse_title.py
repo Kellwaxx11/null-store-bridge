@@ -1,4 +1,5 @@
 import os
+from bs4 import BeautifulSoup
 
 os.environ.setdefault("SECRET_PREFIX", "pytest")
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-parser-tests")
@@ -126,11 +127,37 @@ def test_ensure_meta_backfills_descriptions_for_old_records(monkeypatch):
         "topic_page",
         lambda *_args: '<h1>Game</h1><div class="post_body">Год выпуска: 2014<br>Описание: Старая история.<hr></div>',
     )
+    monkeypatch.setattr(
+        app,
+        "save_meta",
+        lambda _name, _iid, fields, flush=True, desc=None, topic_title=None: saved.__setitem__(
+            "123",
+            {
+                "fields": {label: value for label, value in fields},
+                "description": desc,
+                "topic_title": topic_title,
+            },
+        ),
+    )
 
     result = app.ensure_meta("rt", site, "123", flush=False)
 
     assert result["description"] == "Старая история."
     assert result["topic_title"] == "Game"
+
+
+def test_post_parser_uses_site_specific_labels():
+    soup = BeautifulSoup(
+        '<div class="entry">Year published: 2031<br>Summary: A generic source description.<hr></div>',
+        "html.parser",
+    )
+
+    fields, description = app.parse_post(
+        soup, ".entry", {"year published": "Release year", "summary": "Description"}
+    )
+
+    assert fields == [("Year published", "2031")]
+    assert description == "A generic source description."
 
 
 def test_topic_page_contains_translated_values_in_initial_html(monkeypatch):
@@ -151,7 +178,7 @@ def test_topic_page_contains_translated_values_in_initial_html(monkeypatch):
     monkeypatch.setattr(
         app,
         "mt",
-        lambda text: {
+        lambda text, *_args: {
             "Русское описание": "Translated description",
             "Россия": "Russia",
         }.get(text),

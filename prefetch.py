@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import app as bridge
 
-name = sys.argv[1] if len(sys.argv) > 1 else "rt"
+name = sys.argv[1] if len(sys.argv) > 1 else next(iter(bridge.SITES))
 max_pages = int(sys.argv[2]) if len(sys.argv) > 2 else 20
 workers = int(sys.argv[3]) if len(sys.argv) > 3 else 2
 delay = float(sys.argv[4]) if len(sys.argv) > 4 else 0.3

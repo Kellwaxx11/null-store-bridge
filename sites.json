@@ -1,5 +1,6 @@
 {
   "rt": {
+    "id": "rt",
     "label": "RuTracker",
     "base": "https://rutracker.org/forum",
     "cookies": {
@@ -9,12 +10,29 @@
     "login": {
       "url": "{base}/login.php",
       "username_env": "RT_USERNAME",
-      "password_env": "RT_PASSWORD"
+      "password_env": "RT_PASSWORD",
+      "encoding": "cp1251",
+      "success_cookie": "bb_session",
+      "session_seconds": 1800,
+      "fields": {
+        "login_username": "{username}",
+        "login_password": "{password}",
+        "login": "Вход"
+      }
     },
     "user_agent_env": "RT_UA",
     "listing_url": "{base}/viewforum.php?f=973&start={offset}",
     "per_page": 50,
     "merge_pages": 4,
+    "auto_fetch": {
+      "enabled": true,
+      "latest_interval_seconds": 1800,
+      "archive_interval_seconds": 600,
+      "max_pages": 20,
+      "topic_refresh_days": 7,
+      "enrichment_batch": 24,
+      "workers": 2
+    },
     "item": "tr.hl-tr",
     "title": "a.torTopic, a.topictitle, a.tt-text",
     "id_regex": "t=(\\d+)",

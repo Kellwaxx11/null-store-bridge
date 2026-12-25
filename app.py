@@ -6,6 +6,8 @@ from flask import Flask, Response, abort, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cr
+from storage import BridgeStore
+from upstream import UpstreamError, UpstreamFetcher
 
 PREFIX = "/" + os.environ["SECRET_PREFIX"].strip("/")
 TTL = 600
@@ -18,15 +20,13 @@ SEARCH_PER_PAGE = int(os.environ.get("SEARCH_PER_PAGE", "60"))
 LIVE_SEARCH = os.environ.get("LIVE_SEARCH", "1") != "0"
 LIVE_MIN_INTERVAL = float(os.environ.get("LIVE_MIN_INTERVAL", "6"))
 LIVE_TTL = 3600
+TOPIC_REFRESH_SECONDS = float(os.environ.get("TOPIC_REFRESH_DAYS", "7")) * 86400
 
 LIST_PER_IP_MIN = int(os.environ.get("LIST_PER_IP_MIN", "60"))
 IMG_PER_IP_MIN = int(os.environ.get("IMG_PER_IP_MIN", "300"))
 DL_PER_IP_HOUR = int(os.environ.get("DL_PER_IP_HOUR", "20"))
 DL_GLOBAL_HOUR = int(os.environ.get("DL_GLOBAL_HOUR", "60"))
-UPSTREAM = threading.Semaphore(int(os.environ.get("UPSTREAM_CONCURRENCY", "2")))
-RT_AUTH_SESSION = cr.Session(impersonate="chrome")
-RT_AUTH_LOCK = threading.Lock()
-RT_AUTH_UNTIL = 0.0
+UPSTREAM = UpstreamFetcher(int(os.environ.get("UPSTREAM_CONCURRENCY", "2")))
 
 EXT_BY_MIME = {
     "image/jpeg": "jpg",
@@ -262,18 +262,15 @@ with open(CONFIG_PATH, encoding="utf-8") as f:
     SITES = json.load(f)
 
 os.makedirs(COVER_DIR, exist_ok=True)
+store = BridgeStore(COVER_DIR)
+store.migrate_json_once(SITES, COVER_DIR)
 app = Flask(__name__)
 cache = {}
 hits = defaultdict(deque)
 lock = threading.Lock()
-index_lock = threading.Lock()
-meta_lock = threading.Lock()
 group_lock = threading.Lock()
 live_lock = threading.Lock()
 LIVE_STATE = {"last": 0.0}
-INDEXES = {}
-METAS = {}
-META_DIRTY = {}
 GROUP_CACHE = {}
 LAST_UNKNOWN = {}
 TOPIC_PAGES = OrderedDict()
@@ -443,74 +440,11 @@ def site_or_404(name):
     return SITES[name]
 
 
-def rutracker_login(site, headers):
-    global RT_AUTH_UNTIL
-    login = site.get("login") or {}
-    username = os.environ.get(login.get("username_env", ""))
-    password = os.environ.get(login.get("password_env", ""))
-    if not username or not password:
-        return False
-    with RT_AUTH_LOCK:
-        if RT_AUTH_UNTIL > time.time():
-            return True
-        login_url = login.get("url", "{base}/login.php").format(base=site["base"])
-        payload = urlencode(
-            {"login_username": username, "login_password": password, "login": "Вход"},
-            encoding="cp1251",
-        ).encode("ascii")
-        request_headers = dict(headers)
-        request_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        request_headers["Referer"] = login_url
-        try:
-            response = RT_AUTH_SESSION.post(login_url, data=payload, headers=request_headers, timeout=30)
-            has_session = any(cookie.name == "bb_session" for cookie in RT_AUTH_SESSION.cookies.jar)
-            if response.status_code == 200 and has_session:
-                RT_AUTH_UNTIL = time.time() + 1800
-                app.logger.info("RuTracker account login succeeded.")
-                return True
-            app.logger.warning("RuTracker account login did not establish a session (HTTP %s).",
-                               response.status_code)
-        except Exception as exc:
-            app.logger.warning("RuTracker account login failed: %s", exc)
-        RT_AUTH_UNTIL = 0.0
-        return False
-
-
 def fetch(site, url, referer=None):
-    headers = {"Accept-Language": "en-US,en;q=0.9"}
-    ua_env = site.get("user_agent_env")
-    if ua_env and os.environ.get(ua_env):
-        headers["User-Agent"] = os.environ[ua_env]
-    if referer:
-        headers["Referer"] = referer
-    login = site.get("login") or {}
-    if login.get("username_env") and login.get("password_env") and \
-            os.environ.get(login["username_env"]) and os.environ.get(login["password_env"]):
-        with UPSTREAM:
-            if rutracker_login(site, headers):
-                try:
-                    response = RT_AUTH_SESSION.get(url, headers=headers, timeout=30)
-                    if response.status_code == 200:
-                        return response
-                    global RT_AUTH_UNTIL
-                    RT_AUTH_UNTIL = 0.0
-                    if rutracker_login(site, headers):
-                        response = RT_AUTH_SESSION.get(url, headers=headers, timeout=30)
-                        if response.status_code == 200:
-                            return response
-                except Exception as exc:
-                    app.logger.warning("RuTracker authenticated request failed: %s", exc)
-
-    cookie = "; ".join(
-        f"{n}={os.environ[e]}" for n, e in site.get("cookies", {}).items()
-    )
-    if cookie:
-        headers["Cookie"] = cookie
-    with UPSTREAM:
-        r = cr.get(url, headers=headers, impersonate="chrome", timeout=30)
-    if r.status_code != 200:
-        abort(502, f"upstream returned {r.status_code}")
-    return r
+    try:
+        return UPSTREAM.fetch(site, url, referer)
+    except UpstreamError as exc:
+        abort(502, str(exc))
 
 
 def topic_page(site, url, refresh=False):
@@ -590,7 +524,7 @@ def search_page(site, q, offset):
         if re.search(r"поиск", page_text, re.I) and re.search(
             r"секунд|подожд", page_text, re.I
         ):
-            raise RuntimeError("RuTracker search cooldown, try again shortly")
+            raise RuntimeError(f"{site.get('label', 'Source')} search cooldown, try again shortly")
     return items
 
 
@@ -619,7 +553,7 @@ def live_search(name, site, q):
         return result
     except Exception as exc:
         app.logger.warning("live search %r failed: %s", q, exc)
-        return 0, f"RuTracker search failed: {exc}"
+        return 0, f"{site.get('label', 'Source')} search failed: {exc}"
 
 
 def index_path(name):
@@ -627,33 +561,11 @@ def index_path(name):
 
 
 def load_index(name):
-    with index_lock:
-        if name not in INDEXES:
-            try:
-                with open(index_path(name), encoding="utf-8") as f:
-                    INDEXES[name] = json.load(f)
-            except (OSError, ValueError):
-                INDEXES[name] = {}
-        return INDEXES[name]
+    return store.load_index(name)
 
 
 def update_index(name, items):
-    idx = load_index(name)
-    changed = False
-    with index_lock:
-        for iid, title, size in items:
-            if idx.get(iid) != [title, size]:
-                idx[iid] = [title, size]
-                changed = True
-        if not changed:
-            return
-        path = index_path(name)
-        try:
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(idx, f, ensure_ascii=False)
-            os.replace(path + ".tmp", path)
-        except OSError as exc:
-            app.logger.warning("index write failed: %s", exc)
+    store.update_index(name, items)
 
 
 def meta_path(name):
@@ -661,60 +573,29 @@ def meta_path(name):
 
 
 def load_meta(name):
-    with meta_lock:
-        if name not in METAS:
-            try:
-                with open(meta_path(name), encoding="utf-8") as f:
-                    METAS[name] = json.load(f)
-            except (OSError, ValueError):
-                METAS[name] = {}
-        return METAS[name]
+    return store.load_meta(name)
 
 
 def flush_meta(name):
-    with meta_lock:
-        if not META_DIRTY.get(name):
-            return
-        data = METAS.get(name, {})
-        path = meta_path(name)
-        try:
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-            os.replace(path + ".tmp", path)
-            META_DIRTY[name] = False
-        except OSError as exc:
-            app.logger.warning("meta write failed: %s", exc)
+    return None
 
 
 def save_meta(name, iid, fields, flush=True, desc=None, topic_title=None):
-    meta = load_meta(name)
     en = {}
     for label, value in fields:
         key = LABELS.get(label.lower())
         if key and key != "Description":
             en[key] = tr_known(value)
     cusa = sorted(set(re.findall(r"CUSA\d{5}", " ".join(v for _l, v in fields))))
-    with meta_lock:
-        previous = meta.get(iid, {})
-        record = {"cusa": cusa, "fields": en}
-        if desc:
-            record["description"] = desc
-        elif previous.get("description"):
-            record["description"] = previous["description"]
-        if topic_title:
-            record["topic_title"] = topic_title
-        elif previous.get("topic_title"):
-            record["topic_title"] = previous["topic_title"]
-        meta[iid] = record
-        META_DIRTY[name] = True
-    if flush:
-        flush_meta(name)
+    store.save_meta(name, iid, en, cusa, desc or "", topic_title or "")
 
 
-def ensure_meta(name, site, iid, flush=True):
+def ensure_meta(name, site, iid, flush=True, force=False):
     meta = load_meta(name)
     saved = meta.get(iid)
-    if saved and saved.get("description"):
+    updated = float(saved.get("_updated_at", 0)) if saved else 0
+    refresh_after = float((site.get("auto_fetch") or {}).get("topic_refresh_days", TOPIC_REFRESH_SECONDS / 86400)) * 86400
+    if saved and not force and updated and time.time() - updated < refresh_after:
         return meta[iid]
     cfg = site.get("topic")
     if not cfg:
@@ -723,15 +604,15 @@ def ensure_meta(name, site, iid, flush=True):
     soup = BeautifulSoup(topic_page(site, url), "html.parser")
     title_node = soup.select_one(cfg.get("title", "title"))
     topic_title = title_node.get_text(" ", strip=True) if title_node else ""
-    fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"))
+    fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"), site.get("labels"))
     save_meta(name, iid, fields, flush=flush, desc=desc, topic_title=topic_title)
     return load_meta(name).get(iid, {})
 
 
-def listing(name, site, page):
+def listing(name, site, page, force=False, cache_fallback=True):
     key = (name, page)
     hit = cache.get(key)
-    if hit and time.time() - hit[0] < TTL:
+    if not force and hit and time.time() - hit[0] < TTL:
         return hit[1]
     merge = max(1, int(site.get("merge_pages", 1)))
     first = (page - 1) * merge + 1
@@ -747,7 +628,7 @@ def listing(name, site, page):
                     items.append(it)
     except HTTPException as exc:
         index = load_index(name)
-        if exc.code != 502 or not index:
+        if not cache_fallback or exc.code != 502 or not index:
             raise
         cached = [
             (iid, value[0], value[1])
@@ -767,7 +648,7 @@ def listing(name, site, page):
     return items
 
 
-def parse_post(soup, selector):
+def parse_post(soup, selector, labels=None):
     body = soup.select_one(selector)
     if not body:
         return [], ""
@@ -778,6 +659,7 @@ def parse_post(soup, selector):
     for br in body.find_all("br"):
         br.replace_with("\n")
     fields, desc_lines, in_desc = [], [], False
+    label_map = LABELS if labels is None else {**LABELS, **{k.lower(): v for k, v in labels.items()}}
     for raw in body.get_text().splitlines():
         line = raw.strip()
         if in_desc:
@@ -789,7 +671,7 @@ def parse_post(soup, selector):
         if not m:
             continue
         label = m.group(1).strip()
-        en = LABELS.get(label.lower())
+        en = label_map.get(label.lower())
         if not en:
             continue
         if en == "Description":
@@ -806,9 +688,27 @@ def topic_info(name, site, iid, refresh=False):
     if not cfg:
         return {}
     key = ("topic", name, iid)
-    hit = cache.get(key)
-    if not refresh and hit and time.time() - hit[0] < TTL:
-        return hit[1]
+    saved = load_meta(name).get(iid)
+    saved_at = float(saved.get("_updated_at", 0)) if saved else 0
+    refresh_after = float((site.get("auto_fetch") or {}).get("topic_refresh_days", TOPIC_REFRESH_SECONDS / 86400)) * 86400
+    if not refresh and saved and (saved.get("fields") or saved.get("description") or saved.get("topic_title")):
+        if not saved_at or time.time() - saved_at >= refresh_after:
+            store.enqueue(name, iid, "topic")
+        indexed = load_index(name).get(iid, [""])
+        raw_title = indexed[0] if isinstance(indexed, list) and indexed else ""
+        release = parse_title(raw_title) if raw_title else {}
+        return {
+            "url": cfg["url"].format(base=site["base"], id=iid),
+            "title": saved.get("topic_title") or release.get("name") or f"Topic {iid}",
+            "fields": list(saved.get("fields", {}).items()),
+            "desc": saved.get("description", ""),
+        }
+    if not refresh and store.job_exists(name, iid, "topic"):
+        indexed = load_index(name).get(iid, [""])
+        raw_title = indexed[0] if isinstance(indexed, list) and indexed else ""
+        release = parse_title(raw_title) if raw_title else {}
+        return {"url": cfg["url"].format(base=site["base"], id=iid),
+                "title": release.get("name") or f"Topic {iid}", "fields": [], "desc": ""}
     url = cfg["url"].format(base=site["base"], id=iid)
     info = {"url": url}
     try:
@@ -818,13 +718,14 @@ def topic_info(name, site, iid, refresh=False):
         m = soup.select_one(cfg.get("magnet", 'a[href^="magnet:"]'))
         if m and m.get("href", "").startswith("magnet:"):
             info["magnet"] = m["href"]
-        fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"))
+        fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"), site.get("labels"))
         info["fields"] = fields
         info["desc"] = desc
         save_meta(name, iid, fields, desc=desc, topic_title=info["title"])
         cache[key] = (time.time(), info)
     except Exception as exc:
         app.logger.warning("topic %s/%s fetch failed: %s", name, iid, exc)
+        store.enqueue(name, iid, "topic", due=time.time() + 300)
         saved = load_meta(name).get(iid, {})
         saved_fields = saved.get("fields", {})
         saved_title = saved.get("topic_title", "")
@@ -845,17 +746,17 @@ def tr_known(value):
     return out
 
 
-def mt(text):
+def mt(text, source="ru", target="en"):
     base = os.environ.get("TRANSLATE_URL", "").rstrip("/")
     text = text.strip()
     if not base or not text:
         return None
-    key = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    key = hashlib.sha1(f"{source}\0{target}\0{text}".encode("utf-8")).hexdigest()
     path = os.path.join(COVER_DIR, f"_tr_{key}.txt")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return f.read()
-    payload = {"q": text, "source": "ru", "target": "en", "format": "text"}
+    payload = {"q": text, "source": source, "target": target, "format": "text"}
     if os.environ.get("TRANSLATE_KEY"):
         payload["api_key"] = os.environ["TRANSLATE_KEY"]
     r = cr.post(base + "/translate", json=payload, timeout=90)
@@ -872,22 +773,25 @@ def mt(text):
     return out
 
 
-def translated_topic(info, name, iid):
+def translated_topic(info, name, iid, site=None):
     desc = info.get("desc", "")
     translated_fields = {}
     translated = False
     if not os.environ.get("TRANSLATE_URL"):
         return desc, translated_fields, translated
+    translation = (site or {}).get("translation") or {}
+    source_language = translation.get("source", "ru")
+    target_language = translation.get("target", "en")
     try:
         if CYR.search(desc):
-            out = mt(desc)
+            out = mt(desc, source_language, target_language)
             if out:
                 desc = out
                 translated = True
         for i, (_label, value) in enumerate(info.get("fields") or []):
             known = tr_known(value)
             if CYR.search(known):
-                out = mt(known)
+                out = mt(known, source_language, target_language)
                 if out:
                     translated_fields[str(i)] = out
                     translated = True
@@ -1114,7 +1018,7 @@ def get_groups(name):
     idx = load_index(name)
     meta = load_meta(name)
     manual, mtime = alias_groups()
-    sig = (len(idx), len(meta), mtime)
+    sig = (len(idx), len(meta), mtime, store.revision(name))
     with group_lock:
         hit = GROUP_CACHE.get(name)
         if hit and hit[0] == sig:
@@ -1148,22 +1052,19 @@ def mime_of(r):
     return (r.headers.get("content-type") or "").split(";")[0].strip().lower()
 
 
-def download_image(url, referer):
+def download_image(url, referer, site):
     last = None
     for ref in (referer, None):
-        headers = dict(IMG_HEADERS)
-        if ref:
-            headers["Referer"] = ref
-        with UPSTREAM:
-            try:
-                r = cr.get(url, headers=headers, impersonate="chrome", timeout=30)
-            except Exception:
-                raise RuntimeError(
-                    f"cover host unreachable: {urlparse(url).netloc}"
-                )
+        try:
+            r = UPSTREAM.fetch(site, url, ref, IMG_HEADERS)
+        except UpstreamError as exc:
+            last = exc
+            continue
         last = r
         if r.status_code == 200 and mime_of(r) in EXT_BY_MIME:
             return r
+    if isinstance(last, Exception):
+        raise RuntimeError(f"cover host unreachable: {urlparse(url).netloc}") from last
     return last
 
 
@@ -1184,7 +1085,7 @@ def download_cover(name, site, iid, base):
     if not img_url:
         return None
 
-    r = download_image(img_url, topic_url)
+    r = download_image(img_url, topic_url, site)
     ctype = mime_of(r)
 
     if r.status_code == 200 and ctype in ("text/html", "application/xhtml+xml"):
@@ -1197,7 +1098,7 @@ def download_cover(name, site, iid, base):
         if meta:
             cand = (meta.get("content") or meta.get("href") or "").strip()
         if cand:
-            r = download_image(urljoin(img_url, cand), img_url)
+            r = download_image(urljoin(img_url, cand), img_url, site)
             ctype = mime_of(r)
 
     ext = EXT_BY_MIME.get(ctype)
@@ -1437,7 +1338,7 @@ def browse(name):
     if toks:
         added, err = live_search(name, site, q)
         if added:
-            live_note = f" · +{added} new from RuTracker"
+            live_note = f" · +{added} new from {site.get('label', 'source')}"
         if err:
             live_note = f" · {err}"
     idx = load_index(name)
@@ -1762,8 +1663,8 @@ def item(name, iid):
     site = site_or_404(name)
     if not ID_OK.fullmatch(iid):
         abort(404)
-    info = topic_info(name, site, iid, refresh=True)
-    translated_desc, translated_fields, translated = translated_topic(info, name, iid)
+    info = topic_info(name, site, iid)
+    translated_desc, translated_fields, translated = translated_topic(info, name, iid, site)
     title = info.get("title") or f"Topic {iid}"
     parts = ['<div class="detail">']
     fields = info.get("fields") or []
@@ -1841,7 +1742,7 @@ def translate_topic(name, iid):
     if not ID_OK.fullmatch(iid):
         abort(404)
     info = topic_info(name, site, iid)
-    desc, fields, translated = translated_topic(info, name, iid)
+    desc, fields, translated = translated_topic(info, name, iid, site)
     return jsonify({"translated": translated, "desc": desc, "fields": fields})
 
 
@@ -1868,10 +1769,12 @@ def cover(name, iid):
     site = site_or_404(name)
     if not site.get("cover") or not ID_OK.fullmatch(iid):
         abort(404)
-    try:
-        path = get_cover(name, site, iid)
-    except RuntimeError as exc:
-        abort(502, str(exc))
+    base = cover_base(name, iid)
+    path = cover_file(base)
+    none = base + ".none"
+    missing_is_recent = os.path.exists(none) and age(none) < NONE_RETRY
+    if (not path and not missing_is_recent) or (path and age(path) >= COVER_MAX_AGE):
+        store.enqueue(name, iid, "cover")
     if not path:
         abort(404)
     ext = path.rsplit(".", 1)[-1]
@@ -1882,3 +1785,31 @@ def cover(name, iid):
         mimetype=MIME_BY_EXT.get(ext, "image/jpeg"),
         headers={"Cache-Control": "public, max-age=604800"},
     )
+
+
+@app.route(f"{PREFIX}/health/")
+def health():
+    return jsonify({"status": "ok"})
+
+
+@app.route(f"{PREFIX}/status/")
+def refresh_status():
+    now = time.time()
+    rows = []
+    for name, site in SITES.items():
+        config = site.get("auto_fetch") or {}
+        state = store.get_state(name)
+        interval = int(config.get("latest_interval_seconds", 1800))
+        last = float(state.get("latest_at", 0))
+        rows.append({
+            "id": name,
+            "label": site.get("label", name),
+            "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and config.get("enabled", True),
+            "last_success": state.get("latest_success"),
+            "last_error": state.get("latest_error", ""),
+            "latest_count": state.get("latest_count", 0),
+            "deep_page": state.get("deep_page", 2),
+            "pending_jobs": store.job_count(name),
+            "next_latest_refresh": max(0, int(last + interval - now)),
+        })
+    return jsonify({"status": "ok", "sources": rows})
