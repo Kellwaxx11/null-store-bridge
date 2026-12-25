@@ -69,6 +69,15 @@ class UpstreamFetcher:
         request_headers = dict(headers)
         request_headers["Content-Type"] = "application/x-www-form-urlencoded"
         request_headers["Referer"] = login_url
+        if login.get("preflight", True):
+            page = self._request(
+                state.session.get, login_url, headers=headers, timeout=30
+            )
+            if page.status_code != 200:
+                LOG.warning("login page returned HTTP %s for %s",
+                            page.status_code, urlparse(site["base"]).netloc)
+                state.valid_until = 0.0
+                return False
         response = self._request(
             state.session.post, login_url, data=payload, headers=request_headers, timeout=30
         )
