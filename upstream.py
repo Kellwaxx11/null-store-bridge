@@ -69,9 +69,12 @@ class UpstreamFetcher:
         request_headers = dict(headers)
         request_headers["Content-Type"] = "application/x-www-form-urlencoded"
         request_headers["Referer"] = login_url
+        cookie = self._cookie_header(site)
+        if cookie:
+            request_headers["Cookie"] = cookie
         if login.get("preflight", True):
             page = self._request(
-                state.session.get, login_url, headers=headers, timeout=30
+                state.session.get, login_url, headers=request_headers, timeout=30
             )
             if page.status_code != 200:
                 LOG.warning("login page returned HTTP %s for %s",
@@ -82,9 +85,13 @@ class UpstreamFetcher:
             state.session.post, login_url, data=payload, headers=request_headers, timeout=30
         )
         success_cookie = login.get("success_cookie", "")
+        configured_success_cookie = any(
+            name == success_cookie and os.environ.get(env_name)
+            for name, env_name in (site.get("cookies") or {}).items()
+        )
         has_session = not success_cookie or any(
             cookie.name == success_cookie for cookie in state.session.cookies.jar
-        )
+        ) or configured_success_cookie
         if response.status_code == 200 and has_session:
             state.valid_until = time.time() + max(60, int(login.get("session_seconds", 1800)))
             LOG.info("account login succeeded for %s", urlparse(site["base"]).netloc)
@@ -104,6 +111,9 @@ class UpstreamFetcher:
 
     def fetch(self, site, url, referer=None, headers=None):
         request_headers = self._headers(site, referer, headers)
+        cookie = self._cookie_header(site)
+        if cookie:
+            request_headers["Cookie"] = cookie
         login = site.get("login") or {}
         username = os.environ.get(login.get("username_env", ""))
         password = os.environ.get(login.get("password_env", ""))
@@ -127,7 +137,6 @@ class UpstreamFetcher:
                     LOG.warning("account session failed for %s: %s; trying configured cookies",
                                 urlparse(url).netloc, exc)
 
-        cookie = self._cookie_header(site)
         if cookie:
             request_headers["Cookie"] = cookie
         response = self._request(

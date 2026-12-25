@@ -26,6 +26,7 @@ def test_generic_login_preflights_form_and_uses_configured_success_cookie(monkey
     site = {
         "id": "example",
         "base": "https://example.invalid",
+        "cookies": {"clearance": "EXAMPLE_CLEARANCE"},
         "login": {
             "url": "{base}/login",
             "username_env": "EXAMPLE_USER",
@@ -36,7 +37,9 @@ def test_generic_login_preflights_form_and_uses_configured_success_cookie(monkey
     }
     monkeypatch.setenv("EXAMPLE_USER", "account")
     monkeypatch.setenv("EXAMPLE_PASSWORD", "password")
+    monkeypatch.setenv("EXAMPLE_CLEARANCE", "opaque-cookie")
 
     assert fetcher._login(site, {}, state) is True
     assert [call[0] for call in state.session.calls] == ["get", "post"]
+    assert state.session.calls[0][2]["headers"]["Cookie"] == "clearance=opaque-cookie"
     assert state.valid_until > 0
