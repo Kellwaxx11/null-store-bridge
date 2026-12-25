@@ -1,0 +1,45 @@
+{
+  "rt": {
+    "label": "RuTracker",
+    "base": "https://rutracker.org/forum",
+    "cookies": {
+      "cf_clearance": "RT_CF_CLEARANCE",
+      "bb_session": "RT_BB_SESSION"
+    },
+    "login": {
+      "url": "{base}/login.php",
+      "username_env": "RT_USERNAME",
+      "password_env": "RT_PASSWORD"
+    },
+    "user_agent_env": "RT_UA",
+    "listing_url": "{base}/viewforum.php?f=973&start={offset}",
+    "per_page": 50,
+    "merge_pages": 4,
+    "item": "tr.hl-tr",
+    "title": "a.torTopic, a.topictitle, a.tt-text",
+    "id_regex": "t=(\\d+)",
+    "size": "a.f-dl, .tor-size",
+    "require_size": true,
+    "download_url": "{base}/dl.php?t={id}",
+    "referer_url": "{base}/viewtopic.php?t={id}",
+    "torrent_magic": "d",
+    "cover": {
+      "topic_url": "{base}/viewtopic.php?t={id}",
+      "selector": "var.postImg",
+      "attrs": ["title", "src"]
+    },
+    "topic": {
+      "url": "{base}/viewtopic.php?t={id}",
+      "title": "a#topic-title",
+      "magnet": "a.magnet-link, a[href^='magnet:']"
+    },
+    "search": {
+      "url": "{base}/tracker.php?f=973&nm={q}&start={offset}",
+      "item": "tr.hl-tr, tr.tCenter",
+      "title": "a.tLink, a.torTopic, a.topictitle, a.tt-text",
+      "size": "a.dl-stub, a.f-dl, a.tr-dl",
+      "per_page": 50,
+      "pages": 2
+    }
+  }
+}

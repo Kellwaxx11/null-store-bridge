@@ -1,0 +1,29 @@
+services:
+  null-store-bridge:
+    build: .
+    container_name: null-store-bridge
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TRANSLATE_URL=http://libretranslate:5000
+    ports:
+      - "8099:8099"
+    volumes:
+      - bridge-data:/data/covers
+
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    container_name: libretranslate
+    restart: unless-stopped
+    environment:
+      - LT_LOAD_ONLY=en,ru
+    volumes:
+      - lt-local:/home/libretranslate/.local
+
+volumes:
+  lt-local:
+    name: null-store-source_lt-local
+    external: true
+  bridge-data:
+    name: null-store-bridge-data
+    external: true
