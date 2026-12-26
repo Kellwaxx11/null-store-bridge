@@ -126,7 +126,6 @@ def run_job(job):
         bridge.store.finish_job(job, str(exc))
         bridge.store.update_state(
             name, last_job_at=time.time(), last_job_error=str(exc)[:500],
-            auth_ok=False if "403" in str(exc) else bridge.store.get_state(name).get("auth_ok"),
         )
         LOG.warning("%s refresh failed for %s/%s: %s", job["kind"], name, job["iid"], exc)
 

@@ -20,7 +20,7 @@ MAX_IMG_BYTES = 5 * 1024 * 1024
 COVER_MAX_AGE = float(os.environ.get("COVER_MAX_AGE_DAYS", "30")) * 86400
 NONE_RETRY = float(os.environ.get("NONE_RETRY_DAYS", "7")) * 86400
 SEARCH_PER_PAGE = int(os.environ.get("SEARCH_PER_PAGE", "60"))
-LIVE_SEARCH = os.environ.get("LIVE_SEARCH", "1") != "0"
+LIVE_SEARCH = os.environ.get("LIVE_SEARCH", "0") != "0"
 LIVE_MIN_INTERVAL = float(os.environ.get("LIVE_MIN_INTERVAL", "6"))
 LIVE_TTL = 3600
 TOPIC_REFRESH_SECONDS = float(os.environ.get("TOPIC_REFRESH_DAYS", "7")) * 86400
@@ -621,7 +621,7 @@ def from_index(name, site, page):
     rows = [(i, v[0], v[1]) for i, v in idx.items()
             if isinstance(v, list) and len(v) >= 2 and v[0]]
     rows.sort(key=lambda r: int(r[0]) if r[0].isdigit() else 0, reverse=True)
-    size = max(1, int(site.get("per_page", 50)))
+    size = max(1, int(site.get("per_page", 50))) * max(1, int(site.get("merge_pages", 1)))
     return rows[(page - 1) * size: page * size]
 
 def listing(name, site, page, force=False, cache_fallback=True):
