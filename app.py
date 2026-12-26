@@ -6,6 +6,7 @@ from flask import Flask, Response, abort, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cr
+from cookie_store import load_cookie_file, save_cookies
 from storage import BridgeStore
 from upstream import UpstreamError, UpstreamFetcher
 
@@ -628,6 +629,8 @@ def listing(name, site, page, force=False, cache_fallback=True):
                     items.append(it)
     except HTTPException as exc:
         index = load_index(name)
+        if exc.code == 502 and "403" in str(exc.description):
+            store.update_state(name, auth_ok=False, latest_error=str(exc.description)[:500])
         if not cache_fallback or exc.code != 502 or not index:
             raise
         cached = [
@@ -645,6 +648,7 @@ def listing(name, site, page, force=False, cache_fallback=True):
         return items
     cache[key] = (time.time(), items)
     update_index(name, items)
+    store.update_state(name, auth_ok=True, latest_error="", auth_checked_at=time.time())
     return items
 
 
@@ -1164,12 +1168,48 @@ def get_cover(name, site, iid):
 
 def page_html(body, title="Catalogue", script=""):
     tail = f"<script>{script}</script>" if script else ""
+    auth_link = (
+        f'<nav class="auth-nav"><a href="{PREFIX}/auth/">RuTracker cookie settings</a></nav>'
+        if "rt" in SITES and SITES["rt"].get("cookies") else ""
+    )
+    warning = auth_warning_html()
     return Response(
         "<!doctype html><html><head><meta charset=utf-8>"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)}</title><style>{CSS}</style></head>"
-        f"<body>{body}{tail}</body></html>",
+        f"<title>{escape(title)}</title><style>{CSS}"
+        "nav.auth-nav{max-width:1180px;margin:12px auto;text-align:right;font-size:14px}"
+        "nav.auth-nav a,.auth-warning a{color:#8ed8ac}"
+        ".auth-warning{max-width:1180px;margin:12px auto;padding:12px 16px;border:1px solid #9a6b26;"
+        "border-radius:8px;background:#382b17;color:#ffe1a0}"
+        ".auth-card{max-width:720px;margin:6vh auto;padding:clamp(20px,5vw,42px);background:#171a18;"
+        "border:1px solid #383e3a;border-radius:16px;color:#e9ecea}"
+        ".auth-card h1{margin-top:0}.auth-card label{display:block;margin:18px 0;color:#c7cfca}"
+        ".auth-card input{box-sizing:border-box;width:100%;margin-top:8px;padding:14px;border:1px solid #59615b;"
+        "border-radius:8px;background:#0d100e;color:#fff;font-size:16px}"
+        ".auth-card button{padding:14px 20px;border:0;border-radius:8px;background:#2c7;color:#072414;"
+        "font-size:16px;font-weight:700;cursor:pointer}.auth-status{padding:12px;border-radius:8px}"
+        ".auth-status.ok{background:#193627;color:#a8e8bd}.auth-status.error{background:#482322;color:#ffc1b8}"
+        ".auth-status.info{background:#252b28;color:#c7cfca}.auth-help{font-size:13px;color:#aab3ad;line-height:1.55}"
+        "@media(max-width:760px){.auth-warning,nav.auth-nav{margin:10px 14px}.auth-card{margin:14px;border-radius:12px}}"
+        "</style></head>"
+        f"<body>{auth_link}{warning}{body}{tail}</body></html>",
         mimetype="text/html",
+    )
+
+
+def auth_warning_html():
+    attention = []
+    for name, site in SITES.items():
+        state = store.get_state(name)
+        error = str(state.get("latest_error", "") or state.get("last_job_error", ""))
+        if state.get("auth_ok") is False or "403" in error:
+            attention.append(site.get("label", name))
+    if not attention:
+        return ""
+    labels = escape(", ".join(attention))
+    return (
+        '<aside class="auth-warning"><b>Source authentication needs attention:</b> '
+        f'{labels}. <a href="{PREFIX}/auth/">Update cookies</a></aside>'
     )
 
 
@@ -1792,6 +1832,67 @@ def health():
     return jsonify({"status": "ok"})
 
 
+@app.route(f"{PREFIX}/auth/", methods=["GET", "POST"])
+def auth_settings():
+    site = SITES.get("rt")
+    if not site or not site.get("cookies"):
+        abort(404)
+    message = ""
+    message_kind = ""
+    if request.method == "POST":
+        try:
+            cookie_values = {
+                "cf_clearance": request.form.get("cf_clearance", "").strip(),
+                "bb_session": request.form.get("bb_session", "").strip(),
+            }
+            cookie_file = os.environ.get("COOKIE_SYNC_FILE", os.path.join(COVER_DIR, "_cookies.json"))
+            saved_at = save_cookies(cookie_values, cookie_file, os.environ.get("COOKIE_ENV_PATH", ""))
+            UPSTREAM.reset_sessions()
+            listing_url = site["listing_url"].format(base=site["base"], page=1, offset=0)
+            UPSTREAM.fetch(site, listing_url)
+            store.update_state(
+                "rt", auth_ok=True, auth_checked_at=saved_at,
+                latest_error="", last_job_error="",
+            )
+            message = "Cookies saved. RuTracker connection verified."
+            message_kind = "ok"
+        except (ValueError, UpstreamError, OSError) as exc:
+            store.update_state("rt", auth_ok=False, last_job_error=str(exc)[:500])
+            message = str(exc) if isinstance(exc, ValueError) else "Cookies were saved, but RuTracker still returned an error. Check that both values are current."
+            message_kind = "error"
+
+    state = store.get_state("rt")
+    persisted = load_cookie_file(os.environ.get("COOKIE_SYNC_FILE", os.path.join(COVER_DIR, "_cookies.json")))
+    configured = bool(persisted.get("cookies") or all(
+        os.environ.get(env_name) for env_name in site.get("cookies", {}).values()
+    ))
+    if not message:
+        if state.get("auth_ok") is True:
+            message, message_kind = "RuTracker connection verified.", "ok"
+        elif state.get("auth_ok") is False:
+            message, message_kind = "The last RuTracker check failed. Update both cookies below.", "error"
+        elif configured:
+            message = "Cookies are configured. Connection has not been checked recently."
+            message_kind = "info"
+        else:
+            message = "Cookies have not been added yet."
+            message_kind = "info"
+    status_class = "ok" if message_kind == "ok" else "error" if message_kind == "error" else "info"
+    body = (
+        '<main class="auth-card"><h1>RuTracker cookies</h1>'
+        '<p>Copy <code>cf_clearance</code> and <code>bb_session</code> from your browser’s site-cookie storage, then paste them here. '
+        'The bridge checks the source after saving and updates its local .env file.</p>'
+        f'<p class="auth-status {status_class}">{escape(message)}</p>'
+        f'<form method="post" action="{PREFIX}/auth/">'
+        '<label>cf_clearance<input type="password" name="cf_clearance" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>'
+        '<label>bb_session<input type="password" name="bb_session" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>'
+        '<button type="submit">Save cookies and test connection</button></form>'
+        '<p class="auth-help">Cookie values are not shown again or written to application logs. On Android, open this page over your trusted home network. '
+        'Do not share the values or submit them to a public website.</p></main>'
+    )
+    return page_html(body, "RuTracker cookies")
+
+
 @app.route(f"{PREFIX}/status/")
 def refresh_status():
     now = time.time()
@@ -1801,12 +1902,15 @@ def refresh_status():
         state = store.get_state(name)
         interval = int(config.get("latest_interval_seconds", 1800))
         last = float(state.get("latest_at", 0))
+        error = str(state.get("latest_error", "") or state.get("last_job_error", ""))
         rows.append({
             "id": name,
             "label": site.get("label", name),
             "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and config.get("enabled", True),
             "last_success": state.get("latest_success"),
-            "last_error": state.get("latest_error", ""),
+            "last_error": error,
+            "auth_required": bool(state.get("auth_ok") is False or "403" in error),
+            "auth_checked_at": state.get("auth_checked_at"),
             "latest_count": state.get("latest_count", 0),
             "deep_page": state.get("deep_page", 2),
             "pending_jobs": store.job_count(name),

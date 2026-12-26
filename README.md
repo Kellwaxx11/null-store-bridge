@@ -16,6 +16,10 @@ The bridge listens on port `8099`. SQLite state, covers, and translation cache p
 
 Compose runs a separate refresh worker. It refreshes the newest listing on a configured interval, walks older pages at a slower pace, and queues topic metadata and cover refreshes. The web app serves cached metadata while those jobs run, so opening a game does not need to wait for the upstream site. Failed jobs retry with increasing delays. `/<SECRET_PREFIX>/status/` reports source refresh times, errors, page position, and queued work; `/<SECRET_PREFIX>/health/` is the container health endpoint.
 
+Open `/<SECRET_PREFIX>/auth/` in a desktop or Android browser to update RuTracker cookies manually. Copy `cf_clearance` and `bb_session` from the browser's cookie storage and paste them into the form. It tests the connection, updates `.env`, and updates the running bridge and worker without a restart. The browser pages show a warning when a source check reports an authentication failure. The PS4 Catalog source window checks the bridge status during catalogue refresh and shows the same warning.
+
+The cookie form is served over the bridge's HTTP connection. Use it only on a trusted home network, and do not share the cookie values.
+
 ## Adding another upstream
 
 Add a site object to `sites.json` with a unique key and `id`, `label`, `base`, listing selectors, and route templates. The `auto_fetch` block controls polling and enrichment for that site. Optional `topic`, `cover`, and `search` blocks describe its corresponding pages. Selectors and field labels are per site, so markup differences do not need RuTracker-specific code.

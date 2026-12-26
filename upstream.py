@@ -1,6 +1,7 @@
 """Generic upstream HTTP and form-login client for configured catalog sites."""
 
 import logging
+import json
 import os
 import threading
 import time
@@ -102,12 +103,32 @@ class UpstreamFetcher:
         return False
 
     def _cookie_header(self, site):
+        persisted = {}
+        cookie_path = os.environ.get("COOKIE_SYNC_FILE", "/data/covers/_cookies.json")
+        try:
+            with open(cookie_path, encoding="utf-8") as handle:
+                value = json.load(handle)
+            if isinstance(value, dict) and isinstance(value.get("cookies"), dict):
+                persisted = value["cookies"]
+        except (OSError, ValueError):
+            pass
         values = []
         for cookie_name, env_name in (site.get("cookies") or {}).items():
-            value = os.environ.get(env_name)
+            value = persisted.get(cookie_name) or os.environ.get(env_name)
             if value:
                 values.append(f"{cookie_name}={value}")
         return "; ".join(values)
+
+    def reset_sessions(self):
+        with self.states_lock:
+            states = list(self.states.values())
+        for state in states:
+            with state.lock:
+                try:
+                    state.session.cookies.clear()
+                except Exception:
+                    pass
+                state.valid_until = 0.0
 
     def fetch(self, site, url, referer=None, headers=None):
         request_headers = self._headers(site, referer, headers)
