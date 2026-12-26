@@ -437,6 +437,128 @@ def rate_limit():
     return None
 
 
+TORRENT_DIR = os.path.join(COVER_DIR, "torrents")
+TORRENT_CACHE_SECONDS = float(os.environ.get("TORRENT_CACHE_DAYS", "30")) * 86400
+TORRENT_RE = re.compile("^" + re.escape(PREFIX) + r"/([^/]+)/dl/([A-Za-z0-9_-]+)\.torrent$")
+
+
+MAGNET_MISS = {}
+MAGNET_SCRIPT = """
+fetch('magnet/').then(function(r){ return r.json(); }).then(function(d){
+  if (!d.magnet) { return; }
+  var slot = document.getElementById('magnet-slot');
+  if (!slot) { return; }
+  var b = document.createElement('button');
+  b.type = 'button'; b.className = 'copy'; b.dataset.magnet = d.magnet; b.textContent = 'Copy magnet link';
+  var i = document.createElement('input');
+  i.id = 'magnet'; i.type = 'text'; i.readOnly = true; i.value = d.magnet;
+  slot.appendChild(b); slot.appendChild(i);
+  b.addEventListener('click', async function(){
+    try { await navigator.clipboard.writeText(d.magnet); } catch (e) { i.select(); document.execCommand('copy'); }
+    var old = b.textContent; b.textContent = 'Copied!';
+    setTimeout(function(){ b.textContent = old; }, 1500);
+  });
+}).catch(function(){});
+"""
+
+
+def torrent_path(name, iid):
+    if name not in SITES or not ID_OK.fullmatch(iid):
+        return None
+    return os.path.join(TORRENT_DIR, f"{name}_{iid}.torrent")
+
+
+def torrent_cached(name, iid):
+    path = torrent_path(name, iid)
+    if path and os.path.exists(path) and time.time() - os.path.getmtime(path) < TORRENT_CACHE_SECONDS:
+        with open(path, "rb") as handle:
+            return handle.read()
+    return None
+
+
+def torrent_store(name, iid, data):
+    path = torrent_path(name, iid)
+    if not path or not data.startswith(b"d"):
+        return
+    os.makedirs(TORRENT_DIR, exist_ok=True)
+    with open(path + ".part", "wb") as handle:
+        handle.write(data)
+    os.replace(path + ".part", path)
+
+
+def _bskip(b, i):
+    c = b[i:i + 1]
+    if c == b"i":
+        return b.index(b"e", i) + 1
+    if c in (b"l", b"d"):
+        i += 1
+        while b[i:i + 1] != b"e":
+            i = _bskip(b, i)
+        return i + 1
+    colon = b.index(b":", i)
+    return colon + 1 + int(b[i:colon])
+
+
+def torrent_info_bytes(data):
+    i = 1
+    while data[i:i + 1] != b"e":
+        colon = data.index(b":", i)
+        n = int(data[i:colon])
+        key = data[colon + 1:colon + 1 + n]
+        i = colon + 1 + n
+        end = _bskip(data, i)
+        if key == b"info":
+            return data[i:end]
+        i = end
+    return None
+
+
+def cached_magnet(name, site, iid, fetch_missing=True):
+    try:
+        data = torrent_cached(name, iid)
+        if data is None:
+            if not fetch_missing:
+                return None
+            if time.time() - MAGNET_MISS.get((name, iid), 0) < 600:
+                return None
+            MAGNET_MISS[(name, iid)] = time.time()
+            url = site["download_url"].format(base=site["base"], id=iid)
+            ref = (site.get("referer_url") or "").format(base=site["base"], id=iid) or None
+            data = fetch(site, url, ref).content
+            if not data.startswith(site.get("torrent_magic", "d").encode()):
+                return None
+            torrent_store(name, iid, data)
+        info = torrent_info_bytes(data)
+        if not info:
+            return None
+        indexed = load_index(name).get(iid)
+        title = indexed[0] if isinstance(indexed, list) and indexed else iid
+        return "magnet:?xt=urn:btih:" + hashlib.sha1(info).hexdigest() + "&dn=" + quote(title)
+    except Exception:
+        return None
+
+
+@app.before_request
+def torrent_cache_read():
+    m = TORRENT_RE.match(request.path)
+    if not m:
+        return None
+    data = torrent_cached(m.group(1), m.group(2))
+    if data is None:
+        return None
+    return Response(data, mimetype="application/x-bittorrent",
+                    headers={"Content-Disposition": f'attachment; filename="{m.group(2)}.torrent"'})
+
+
+@app.after_request
+def torrent_cache_write(resp):
+    m = TORRENT_RE.match(request.path)
+    if m and resp.status_code == 200 and not resp.direct_passthrough:
+        if torrent_cached(m.group(1), m.group(2)) is None:
+            torrent_store(m.group(1), m.group(2), resp.get_data())
+    return resp
+
+
 def site_or_404(name):
     if name not in SITES:
         abort(404)
@@ -766,7 +888,7 @@ def tr_known(value):
     return out
 
 
-def mt(text, source="ru", target="en"):
+def mt(text, source="ru", target="en", only_cached=False):
     base = os.environ.get("TRANSLATE_URL", "").rstrip("/")
     text = text.strip()
     if not base or not text:
@@ -776,6 +898,8 @@ def mt(text, source="ru", target="en"):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return f.read()
+    if only_cached:
+        return None
     payload = {"q": text, "source": source, "target": target, "format": "text"}
     if os.environ.get("TRANSLATE_KEY"):
         payload["api_key"] = os.environ["TRANSLATE_KEY"]
@@ -793,7 +917,7 @@ def mt(text, source="ru", target="en"):
     return out
 
 
-def translated_topic(info, name, iid, site=None):
+def translated_topic(info, name, iid, site=None, only_cached=False):
     desc = info.get("desc", "")
     translated_fields = {}
     translated = False
@@ -804,14 +928,14 @@ def translated_topic(info, name, iid, site=None):
     target_language = translation.get("target", "en")
     try:
         if CYR.search(desc):
-            out = mt(desc, source_language, target_language)
+            out = mt(desc, source_language, target_language, only_cached)
             if out:
                 desc = out
                 translated = True
         for i, (_label, value) in enumerate(info.get("fields") or []):
             known = tr_known(value)
             if CYR.search(known):
-                out = mt(known, source_language, target_language)
+                out = mt(known, source_language, target_language, only_cached)
                 if out:
                     translated_fields[str(i)] = out
                     translated = True
@@ -1186,7 +1310,7 @@ def page_html(body, title="Catalogue", script=""):
     tail = f"<script>{script}</script>" if script else ""
     refresh_btn = (f'<form method="post" action="{PREFIX}/rt/refresh-now" style="display:inline">'
                '<button>Refresh catalog now</button></form>') if "rt" in SITES else ""
-    auth_link = f'<nav class="auth-nav">{refresh_btn} <a href="{PREFIX}/auth/">RuTracker cookie settings</a></nav>' if ...
+    auth_link = f'<nav class="auth-nav">{refresh_btn} <a href="{PREFIX}/auth/">RuTracker cookie settings</a></nav>' if "rt" in SITES else ""
     warning = auth_warning_html()
     return Response(
         "<!doctype html><html><head><meta charset=utf-8>"
@@ -1777,7 +1901,7 @@ def item(name, iid):
     if not ID_OK.fullmatch(iid):
         abort(404)
     info = topic_info(name, site, iid)
-    translated_desc, translated_fields, translated = translated_topic(info, name, iid, site)
+    translated_desc, translated_fields, translated = translated_topic(info, name, iid, site, only_cached=True)
     title = info.get("title") or f"Topic {iid}"
     parts = ['<div class="detail">']
     fields = info.get("fields") or []
@@ -1808,7 +1932,7 @@ def item(name, iid):
         "Download .torrent</a>"
     )
     script = ""
-    magnet = info.get("magnet")
+    magnet = info.get("magnet") or cached_magnet(name, site, iid, fetch_missing=False)
     if magnet:
         safe = escape(magnet, quote=True)
         parts.append(
@@ -1817,6 +1941,9 @@ def item(name, iid):
             f'<input id="magnet" type="text" readonly value="{safe}">'
         )
         script += COPY_SCRIPT
+    else:
+        parts.append('<div id="magnet-slot"></div>')
+        script += MAGNET_SCRIPT
 
     desc = info.get("desc") or ""
     if fields:
@@ -1847,6 +1974,14 @@ def item(name, iid):
         )
     parts.append("</div>")
     return page_html("".join(parts), title, script)
+
+
+@app.route(f"{PREFIX}/<name>/t/<iid>/magnet/")
+def magnet_json(name, iid):
+    site = site_or_404(name)
+    if not ID_OK.fullmatch(iid):
+        abort(404)
+    return jsonify({"magnet": cached_magnet(name, site, iid) or ""})
 
 
 @app.route(f"{PREFIX}/<name>/t/<iid>/tr/")
@@ -1982,7 +2117,7 @@ def refresh_status():
             "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and config.get("enabled", True),
             "last_success": state.get("latest_success"),
             "last_error": error,
-            "auth_required": bool(state.get("auth_ok") is False or "403" in error),
+            "auth_required": bool(state.get("auth_ok") is False),
             "auth_checked_at": state.get("auth_checked_at"),
             "latest_count": state.get("latest_count", 0),
             "deep_page": state.get("deep_page", 2),

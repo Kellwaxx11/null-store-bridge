@@ -75,7 +75,7 @@ class UpstreamFetcher:
             request_headers["Cookie"] = cookie
         if login.get("preflight", True):
             page = self._request(
-                state.session.get, login_url, headers=request_headers, timeout=30
+                state.session.get, login_url, headers=request_headers, timeout=15
             )
             if page.status_code != 200:
                 LOG.warning("login page returned HTTP %s for %s",
@@ -83,7 +83,7 @@ class UpstreamFetcher:
                 state.valid_until = 0.0
                 return False
         response = self._request(
-            state.session.post, login_url, data=payload, headers=request_headers, timeout=30
+            state.session.post, login_url, data=payload, headers=request_headers, timeout=15
         )
         success_cookie = login.get("success_cookie", "")
         configured_success_cookie = any(
@@ -146,7 +146,7 @@ class UpstreamFetcher:
                         if state.valid_until <= time.time() and not self._login(site, request_headers, state):
                             break
                         response = self._request(
-                            state.session.get, url, headers=request_headers, timeout=30
+                            state.session.get, url, headers=request_headers, timeout=15
                         )
                         if response.status_code == 200:
                             return response
@@ -161,7 +161,7 @@ class UpstreamFetcher:
         if cookie:
             request_headers["Cookie"] = cookie
         response = self._request(
-            cr.get, url, headers=request_headers, impersonate=site.get("impersonate", "chrome"), timeout=30
+            cr.get, url, headers=request_headers, impersonate=site.get("impersonate", "chrome"), timeout=15
         )
         if response.status_code != 200:
             raise UpstreamError(f"upstream returned {response.status_code}")
