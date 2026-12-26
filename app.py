@@ -10,7 +10,9 @@ from cookie_store import load_cookie_file, save_cookies
 from storage import BridgeStore
 from upstream import UpstreamError, UpstreamFetcher
 
-PREFIX = "/" + os.environ["SECRET_PREFIX"].strip("/")
+# Bridge endpoints intentionally live at the origin root. A URL prefix is not
+# an authentication boundary and made local network sources brittle to configure.
+PREFIX = ""
 TTL = 600
 CONFIG_PATH = os.environ.get("SITES_FILE", "sites.json")
 COVER_DIR = os.environ.get("COVER_DIR", "/data/covers")
@@ -443,7 +445,10 @@ def site_or_404(name):
 
 def fetch(site, url, referer=None):
     try:
-        return UPSTREAM.fetch(site, url, referer)
+        r = UPSTREAM.fetch(site, url, referer)
+        if site.get("cookies"):
+            store.update_state(site.get("id") or "rt", auth_ok=True)
+        return r
     except UpstreamError as exc:
         abort(502, str(exc))
 
@@ -609,8 +614,19 @@ def ensure_meta(name, site, iid, flush=True, force=False):
     save_meta(name, iid, fields, flush=flush, desc=desc, topic_title=topic_title)
     return load_meta(name).get(iid, {})
 
+CATALOG_ONLY = os.environ.get("CATALOG_ONLY", "1") != "0"
+
+def from_index(name, site, page):
+    idx = load_index(name)
+    rows = [(i, v[0], v[1]) for i, v in idx.items()
+            if isinstance(v, list) and len(v) >= 2 and v[0]]
+    rows.sort(key=lambda r: int(r[0]) if r[0].isdigit() else 0, reverse=True)
+    size = max(1, int(site.get("per_page", 50)))
+    return rows[(page - 1) * size: page * size]
 
 def listing(name, site, page, force=False, cache_fallback=True):
+    if CATALOG_ONLY and not force and load_index(name):
+        return from_index(name, site, page)
     key = (name, page)
     hit = cache.get(key)
     if not force and hit and time.time() - hit[0] < TTL:
@@ -1168,10 +1184,9 @@ def get_cover(name, site, iid):
 
 def page_html(body, title="Catalogue", script=""):
     tail = f"<script>{script}</script>" if script else ""
-    auth_link = (
-        f'<nav class="auth-nav"><a href="{PREFIX}/auth/">RuTracker cookie settings</a></nav>'
-        if "rt" in SITES and SITES["rt"].get("cookies") else ""
-    )
+    refresh_btn = (f'<form method="post" action="{PREFIX}/rt/refresh-now" style="display:inline">'
+               '<button>Refresh catalog now</button></form>') if "rt" in SITES else ""
+    auth_link = f'<nav class="auth-nav">{refresh_btn} <a href="{PREFIX}/auth/">RuTracker cookie settings</a></nav>' if ...
     warning = auth_warning_html()
     return Response(
         "<!doctype html><html><head><meta charset=utf-8>"
@@ -1198,19 +1213,15 @@ def page_html(body, title="Catalogue", script=""):
 
 
 def auth_warning_html():
-    attention = []
-    for name, site in SITES.items():
-        state = store.get_state(name)
-        error = str(state.get("latest_error", "") or state.get("last_job_error", ""))
-        if state.get("auth_ok") is False or "403" in error:
-            attention.append(site.get("label", name))
+    attention = [
+        site.get("label", name)
+        for name, site in SITES.items()
+        if site.get("cookies") and store.get_state(name).get("auth_ok") is False
+    ]
     if not attention:
         return ""
-    labels = escape(", ".join(attention))
-    return (
-        '<aside class="auth-warning"><b>Source authentication needs attention:</b> '
-        f'{labels}. <a href="{PREFIX}/auth/">Update cookies</a></aside>'
-    )
+    return ('<aside class="auth-warning"><b>Source authentication needs attention:</b> '
+            f'{escape(", ".join(attention))}. <a href="{PREFIX}/auth/">Update cookies</a></aside>')
 
 
 def games_url(name, page):
@@ -1341,6 +1352,68 @@ def games(name, page=1):
     pager_html = "".join(pager)
     body = f"{pager_html}<div class=\"grid\">{''.join(cards)}</div>{pager_html}"
     return page_html(body, f"{name} page {page}")
+
+
+@app.route("/games/")
+@app.route("/games/page/<int:page>/")
+def all_games(page=1):
+    """Combined cached catalogue for every configured scraper."""
+    selected = request.args.get("source", "all").strip()
+    if selected != "all" and selected not in SITES:
+        abort(404)
+    sources = [(selected, SITES[selected])] if selected != "all" else list(SITES.items())
+    entries = []
+    seen = set()
+    for name, site in sources:
+        # Refresh the first page through the normal cache-aware path, then add
+        # older indexed results collected by the background scraper.
+        try:
+            listing(name, site, 1)
+        except HTTPException:
+            pass
+        index = load_index(name)
+        meta = load_meta(name)
+        for iid, value in index.items():
+            if not isinstance(value, list) or not value or not value[0]:
+                continue
+            key = (name, str(iid))
+            if key in seen:
+                continue
+            seen.add(key)
+            numeric_id = int(iid) if str(iid).isdigit() else 0
+            entries.append((numeric_id, name, str(iid), value[0], value[1] if len(value) > 1 else "", meta.get(str(iid), {})))
+    entries.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    start = (page - 1) * SEARCH_PER_PAGE
+    chunk = entries[start:start + SEARCH_PER_PAGE]
+    cards = []
+    for _, name, iid, title, size, source_meta in chunk:
+        site = SITES[name]
+        parsed = parse_title(title)
+        card = clean_card(name, iid, parsed, size, bool(site.get("cover")), source_meta=source_meta)
+        label = escape(site.get("label", name))
+        card = card.replace("</article>", f'<span class="chip source-chip">{label}</span></article>')
+        cards.append(card)
+    options = ['<option value="all">All sources</option>']
+    options.extend(
+        f'<option value="{escape(name, quote=True)}"{" selected" if name == selected else ""}>{escape(site.get("label", name))}</option>'
+        for name, site in SITES.items()
+    )
+    params = "" if selected == "all" else "?source=" + quote(selected)
+    pager = ['<nav class="pager">']
+    if page > 1:
+        pager.append(f'<a href="/games/page/{page - 1}/{params}">&larr; Prev</a>')
+    pager.append(f"<span>{len(entries)} cached games · Page {page}</span>")
+    if start + SEARCH_PER_PAGE < len(entries):
+        pager.append(f'<a href="/games/page/{page + 1}/{params}">Next &rarr;</a>')
+    pager.append("</nav>")
+    pager_html = "".join(pager)
+    body = (
+        '<form class="bar" method="get" action="/games/">'
+        f'<label for="source-filter">Source</label><select id="source-filter" name="source">{"".join(options)}</select>'
+        '<button>Filter</button></form>'
+        f'{pager_html}<div class="grid">{"".join(cards)}</div>{pager_html}'
+    )
+    return page_html(body, "All scraped games")
 
 
 def pick_cover_member(name, g):
@@ -1917,3 +1990,12 @@ def refresh_status():
             "next_latest_refresh": max(0, int(last + interval - now)),
         })
     return jsonify({"status": "ok", "sources": rows})
+
+@app.route(f"{PREFIX}/<name>/refresh-now", methods=["POST"])
+def refresh_now(name):
+    site_or_404(name)
+    state = store.get_state(name)
+    if time.time() - float(state.get("manual_refresh", 0)) < 3600:
+        abort(429)
+    store.update_state(name, latest_at=0, manual_refresh=time.time())
+    return redirect(request.referrer or f"{PREFIX}/{name}/games", code=303)

@@ -18,7 +18,7 @@ services:
         - CMD
         - python
         - -c
-        - "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/'+os.environ['SECRET_PREFIX'].strip('/')+'/health/',timeout=2)"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/health/',timeout=2)"
       interval: 30s
       timeout: 5s
       retries: 3

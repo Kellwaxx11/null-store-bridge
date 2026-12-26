@@ -115,6 +115,31 @@ def test_plain_games_page_exposes_release_metadata_and_size(monkeypatch):
     assert b'<span class="card-size">8.84 GB</span>' in response.data
 
 
+def test_root_games_aggregates_sources_and_filters_by_source(monkeypatch):
+    monkeypatch.setattr(app, "SITES", {
+        "alpha": {"label": "Alpha", "cover": False},
+        "beta": {"label": "Beta", "cover": False},
+    })
+    monkeypatch.setattr(app, "listing", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(app, "load_index", lambda name: {
+        "1": [f"[PS4] {name.title()} Game [USA] [1.01]", "2 GB"]
+    })
+    monkeypatch.setattr(app, "load_meta", lambda _name: {})
+
+    client = app.app.test_client()
+    all_response = client.get("/games/")
+    alpha_response = client.get("/games/?source=alpha")
+
+    assert all_response.status_code == 200
+    assert b"Alpha Game" in all_response.data
+    assert b"Beta Game" in all_response.data
+    assert b"All sources" in all_response.data
+    assert alpha_response.status_code == 200
+    assert b"Alpha Game" in alpha_response.data
+    assert b"Beta Game" not in alpha_response.data
+    assert b'data-nullstore-version="1.01"' in alpha_response.data
+
+
 def test_ensure_meta_backfills_descriptions_for_old_records(monkeypatch):
     saved = {"123": {"fields": {"Release year": "2014"}}}
     site = {

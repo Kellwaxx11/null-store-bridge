@@ -4,7 +4,7 @@ A configurable source bridge for NULL_store. Each upstream catalog is defined in
 
 ## Run with Docker Compose
 
-1. Copy `.env.example` to `.env` and set `SECRET_PREFIX` to a long random value.
+1. Copy `.env.example` to `.env` and set the source credentials you use.
 2. Set credentials or cookies for each upstream that needs authentication. The checked-in `.env.example` contains only empty placeholders.
 3. Start the bridge and local translator:
 
@@ -12,11 +12,11 @@ A configurable source bridge for NULL_store. Each upstream catalog is defined in
    docker compose up -d --build
    ```
 
-The bridge listens on port `8099`. SQLite state, covers, and translation cache persist in the `null-store-bridge-data` Docker volume. The application prefix is the value of `SECRET_PREFIX`, for example `http://127.0.0.1:8099/<SECRET_PREFIX>/rt/games/`.
+The bridge listens on port `8099`. SQLite state, covers, and translation cache persist in the `null-store-bridge-data` Docker volume. The root catalogue combines cached entries from configured scrapers: `http://127.0.0.1:8099/games/`. Use its source filter to view one scraper, or open a source directly at `/rt/games/`.
 
-Compose runs a separate refresh worker. It refreshes the newest listing on a configured interval, walks older pages at a slower pace, and queues topic metadata and cover refreshes. The web app serves cached metadata while those jobs run, so opening a game does not need to wait for the upstream site. Failed jobs retry with increasing delays. `/<SECRET_PREFIX>/status/` reports source refresh times, errors, page position, and queued work; `/<SECRET_PREFIX>/health/` is the container health endpoint.
+Compose runs a separate refresh worker. It refreshes the newest listing on a configured interval, walks older pages at a slower pace, and queues topic metadata and cover refreshes. The web app serves cached metadata while those jobs run, so opening a game does not need to wait for the upstream site. Failed jobs retry with increasing delays. `/status/` reports source refresh times, errors, page position, and queued work; `/health/` is the container health endpoint.
 
-Open `/<SECRET_PREFIX>/auth/` in a desktop or Android browser to update RuTracker cookies manually. Copy `cf_clearance` and `bb_session` from the browser's cookie storage and paste them into the form. It tests the connection, updates `.env`, and updates the running bridge and worker without a restart. The browser pages show a warning when a source check reports an authentication failure. The PS4 Catalog source window checks the bridge status during catalogue refresh and shows the same warning.
+Open `/auth/` in a desktop or Android browser to update RuTracker cookies manually. Copy `cf_clearance` and `bb_session` from the browser's cookie storage and paste them into the form. It tests the connection, updates `.env`, and updates the running bridge and worker without a restart. The browser pages show a warning when a source check reports an authentication failure. The PS4 Catalog source window checks the bridge status during catalogue refresh and shows the same warning.
 
 The cookie form is served over the bridge's HTTP connection. Use it only on a trusted home network, and do not share the cookie values.
 
