@@ -70,9 +70,9 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `RT_CF_CLEARANCE`, `RT_BB_SESSION` | empty | Cookie fallback; updated automatically by `/auth/` |
 | `RT_UA` | empty | User-Agent for upstream requests (match your browser) |
 | `CATALOG_ONLY` | `1` | Serve browsing from the saved catalogue only |
-| `LIVE_SEARCH` | `0` | Search upstream from the browse page and add new results |
+| `LIVE_SEARCH` | `0` | Search upstream from the games page search box and add new results |
 | `LIVE_MIN_INTERVAL` | `6` | Seconds between live upstream searches |
-| `SEARCH_PER_PAGE` | `60` | Page size for `/games/` and browse results |
+| `SEARCH_PER_PAGE` | `60` | Page size for search results on `/<source>/games/` |
 | `AUTO_FETCH_ENABLED` | `1` | `0` disables the worker for all sources |
 | `AUTO_FETCH_POLL_SECONDS` | `15` | Worker polling interval |
 | `AUTO_FETCH_JOBS_PER_POLL` | `4` | Jobs started per poll |
@@ -110,9 +110,8 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 
 | Method and path | Returns |
 | --- | --- |
-| `GET /games/` and `/games/page/<n>/` | Combined catalogue of every source. Optional `?source=<key>` filters to one source |
-| `GET /<source>/games/` and `/<source>/games/page/<n>/` | One source's catalogue, newest first. This is the listing NULL_store reads |
-| `GET /<source>/browse/` | Search and browse page. Query: `q` (search words), `view=grid\|list`, `group=0\|1` (group releases of one game), `page` |
+| `GET /games/` and `/games/page/<n>/` | Combined catalogue of every source. Optional `?source=<key>` filters to one source. With only one source configured, it forwards to that source's page |
+| `GET /<source>/games/` | The one page for browsers and NULL_store. Bare, it lists games newest first, ungrouped (what NULL_store reads), with the search box on top. Query: `q` (search words), `view=grid\|list`, `group=0\|1` (group releases of one game; default `1` when searching), `page`. Paged form: `/<source>/games/page/<n>/` |
 | `GET /<source>/g/<group-id>/` | One game with all of its releases (editions, regions, versions) |
 | `POST /<source>/refresh-now/` | Asks the worker to re-fetch the newest page now. Allowed once per hour (`429` otherwise). Redirects back |
 

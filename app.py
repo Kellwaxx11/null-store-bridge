@@ -299,29 +299,6 @@ def site_or_404(name):
 
 
 
-@app.route(f"{PREFIX}/<name>/games/")
-@app.route(f"{PREFIX}/<name>/games/page/<int:page>/")
-def games(name, page=1):
-    site = site_or_404(name)
-    has_cover = bool(site.get("cover"))
-    items = listing(name, site, page)
-    meta = load_meta(name)
-    cards = [
-        clean_card(name, iid, parse_title(title), size, has_cover,
-                   source_meta=meta.get(iid, {}))
-        for iid, title, size in items
-    ]
-    pager = ['<nav class="pager">']
-    if page > 1:
-        pager.append(f'<a href="{games_url(name, page - 1)}">&larr; Prev</a>')
-    pager.append(f"<span>Page {page}</span>")
-    if items:
-        pager.append(f'<a href="{games_url(name, page + 1)}">Next &rarr;</a>')
-    pager.append(f'<a href="{PREFIX}/{name}/browse/">Browse &amp; search</a>')
-    pager.append("</nav>")
-    pager_html = "".join(pager)
-    body = f"{pager_html}<div class=\"grid\">{''.join(cards)}</div>{pager_html}"
-    return page_html(body, f"{name} page {page}")
 
 
 @app.route("/games/")
@@ -388,15 +365,16 @@ def all_games(page=1):
 
 
 
-@app.route(f"{PREFIX}/<name>/browse/")
-def browse(name):
+@app.route(f"{PREFIX}/<name>/games/")
+@app.route(f"{PREFIX}/<name>/games/page/<int:page>/")
+def games(name, page=1):
     site = site_or_404(name)
     has_cover = bool(site.get("cover"))
     q = request.args.get("q", "").strip()
     view = "list" if request.args.get("view") == "list" else "grid"
-    group = request.args.get("group", "1") == "1"
+    group = request.args.get("group", "1" if q else "0") == "1"
     try:
-        page = max(1, int(request.args.get("page", "1")))
+        page = max(1, int(request.view_args.get("page") or request.args.get("page", "1")))
     except ValueError:
         page = 1
 
@@ -409,7 +387,7 @@ def browse(name):
         }
         params.update(kw)
         params = {k: v for k, v in params.items() if v not in ("", None)}
-        return f"{PREFIX}/{name}/browse/?" + urlencode(params)
+        return f"{PREFIX}/{name}/games/?" + urlencode(params)
 
     toks = q.lower().split()
     live_note = ""
@@ -504,7 +482,7 @@ def browse(name):
     info += live_note
 
     bar = (
-        f'<form class="bar" method="get" action="{PREFIX}/{name}/browse/">'
+        f'<form class="bar" method="get" action="{PREFIX}/{name}/games/">'
         f'<input type="search" name="q" placeholder="Search titles" '
         f'value="{escape(q, quote=True)}">'
         f'<input type="hidden" name="view" value="{view}">'
@@ -519,13 +497,13 @@ def browse(name):
     check_label = f"Parser check ({unknown_count})" if unknown_count else "Parser check"
     toolbar = (
         '<div class="toolbar">'
-        + tab("&larr; Back", games_url(name, 1))
-        + tab("Grid", url(view="grid"), view == "grid")
+        + 
+        tab("Grid", url(view="grid"), view == "grid")
         + tab("List", url(view="list"), view == "list")
         + tab("Grouped", url(group="0" if group else "1", page=1), group)
         + (tab("Clear search", url(q="", page=1)) if q else "")
-        + tab("Plain pages", games_url(name, 1))
-        + tab(check_label, f"{PREFIX}/{name}/check/", warn=bool(unknown_count))
+        + 
+        tab(check_label, f"{PREFIX}/{name}/check/", warn=bool(unknown_count))
         + f'<span class="info">{escape(info)}</span></div>'
     )
 
@@ -542,7 +520,7 @@ def browse(name):
         f'{bar}{toolbar}<div class="{"list" if view == "list" else "grid"}">'
         f'{"".join(parts)}</div>{pager_html}'
     )
-    return page_html(body, f"{name} browse")
+    return page_html(body, f"{name} games")
 
 
 def suggest_kind(token):
@@ -612,7 +590,7 @@ def check(name):
         '<button type="submit">Refresh parser</button></form>'
     )
     body = (
-        f'<p><a href="{PREFIX}/{name}/browse/">&larr; Back</a></p>'
+        f'<p><a href="{PREFIX}/{name}/games/">&larr; Back</a></p>'
         "<h1>Parser check</h1>"
         f'<p class="info">{len(idx)} posts · {no_region} without region · '
         f"{no_version} without version · {no_lang} without language</p>"
@@ -705,7 +683,7 @@ def group_page(name, gid):
         else ""
     )
     body = [
-        f'<p><a href="{PREFIX}/{name}/browse/">&larr; Back to games</a></p>',
+        f'<p><a href="{PREFIX}/{name}/games/">&larr; Back to games</a></p>',
         f'<div class="ghead">{head_img}<div><h1>{escape(g["name"])}</h1>'
         f'<span class="badge">{len(members)} releases</span>{plat}</div></div>',
     ]
@@ -976,3 +954,11 @@ def refresh_now(name):
         abort(429)
     store.update_state(name, latest_at=0, manual_refresh=time.time())
     return redirect(request.referrer or f"{PREFIX}/{name}/games", code=303)
+
+from home import register_home  # noqa: E402
+
+register_home(app)
+
+from unify import register_unify  # noqa: E402
+
+register_unify(app)

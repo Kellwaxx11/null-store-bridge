@@ -7,6 +7,7 @@ from titles import lang_label
 from core import store
 from core import PREFIX
 from core import SITES
+from nav import site_nav_html
 
 CSS = """
 body{font-family:sans-serif;background:#111;color:#eee;margin:16px}
@@ -125,9 +126,6 @@ fetch('magnet/').then(function(r){ return r.json(); }).then(function(d){
 
 def page_html(body, title="Catalogue", script=""):
     tail = f"<script>{script}</script>" if script else ""
-    refresh_btn = (f'<form method="post" action="{PREFIX}/rt/refresh-now" style="display:inline">'
-               '<button>Refresh catalog now</button></form>') if "rt" in SITES else ""
-    auth_link = f'<nav class="auth-nav">{refresh_btn} <a href="{PREFIX}/auth/">RuTracker cookie settings</a></nav>' if "rt" in SITES else ""
     warning = auth_warning_html()
     return Response(
         "<!doctype html><html><head><meta charset=utf-8>"
@@ -148,7 +146,7 @@ def page_html(body, title="Catalogue", script=""):
         ".auth-status.info{background:#252b28;color:#c7cfca}.auth-help{font-size:13px;color:#aab3ad;line-height:1.55}"
         "@media(max-width:760px){.auth-warning,nav.auth-nav{margin:10px 14px}.auth-card{margin:14px;border-radius:12px}}"
         "</style></head>"
-        f"<body>{auth_link}{warning}{body}{tail}</body></html>",
+        f"<body>{site_nav_html()}{warning}{body}{tail}</body></html>",
         mimetype="text/html",
     )
 

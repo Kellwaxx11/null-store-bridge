@@ -218,18 +218,28 @@ def test_topic_page_contains_translated_values_in_initial_html(monkeypatch):
     assert b'<div id="desc" class="desc">Translated description</div>' in response.data
 
 
-def test_browse_has_back_link_to_plain_games(monkeypatch):
-    patch_everywhere(monkeypatch, "site_or_404", lambda _name: {})
+def test_browse_is_gone_and_games_page_is_the_browser_page(monkeypatch):
+    pages = []
+    patch_everywhere(monkeypatch, "site_or_404", lambda _name: {"cover": False})
     patch_everywhere(monkeypatch, "load_index", lambda _name: {})
+    patch_everywhere(monkeypatch, "load_meta", lambda _name: {})
     patch_everywhere(monkeypatch, "get_groups", lambda _name: ([], {}, {}))
-
-    response = app.app.test_client().get(f"{core.PREFIX}/rt/browse/")
-
-    assert response.status_code == 200
-    assert (
-        f'href="{core.PREFIX}/rt/games/">&larr; Back</a>'.encode()
-        in response.data
+    patch_everywhere(
+        monkeypatch,
+        "listing",
+        lambda *args, **kwargs: pages.append(args[-1] if args else kwargs.get("page")) or [],
     )
+
+    client = app.app.test_client()
+    redirect = client.get(f"{core.PREFIX}/rt/browse/?q=gran")
+    plain = client.get(f"{core.PREFIX}/rt/games/")
+    second = client.get(f"{core.PREFIX}/rt/games/page/2/")
+
+    assert redirect.status_code == 404
+    assert plain.status_code == 200
+    assert b'name="q"' in plain.data
+    assert second.status_code == 200
+    assert pages[-1] == 2
 
 
 def test_multiword_flag_override_and_cached_parse_refresh(monkeypatch, tmp_path):
