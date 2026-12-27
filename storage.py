@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
 
 
 class BridgeStore:
@@ -12,11 +13,19 @@ class BridgeStore:
         self.path = os.path.join(data_dir, "bridge.sqlite3")
         self._init_db()
 
+    @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=30000")
-        return db
+        try:
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def _init_db(self):
         with sqlite3.connect(self.path, timeout=30) as db:
@@ -125,6 +134,33 @@ class BridgeStore:
                 "_updated_at": row["updated_at"],
             }
         return result
+
+    def get_index_entry(self, site, iid):
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT title,size FROM index_entries WHERE site=? AND iid=?", (site, str(iid))
+            ).fetchone()
+        return [row["title"], row["size"]] if row else None
+
+    def get_meta(self, site, iid):
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM topic_meta WHERE site=? AND iid=?", (site, str(iid))
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            fields = json.loads(row["fields_json"])
+            cusa = json.loads(row["cusa_json"])
+        except ValueError:
+            fields, cusa = {}, []
+        return {
+            "fields": fields if isinstance(fields, dict) else {},
+            "cusa": cusa if isinstance(cusa, list) else [],
+            "description": row["description"],
+            "topic_title": row["topic_title"],
+            "_updated_at": row["updated_at"],
+        }
 
     def revision(self, site):
         with self.connect() as db:

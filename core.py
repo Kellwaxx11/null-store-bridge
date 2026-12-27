@@ -1,0 +1,62 @@
+"""Shared infrastructure: upstream client, store, caches, page fetching, index access."""
+
+from collections import OrderedDict
+from config import COVER_DIR
+from flask import abort
+from storage import BridgeStore
+from upstream import UpstreamError, UpstreamFetcher
+import logging
+import os, time, threading
+import json
+import re
+
+
+LOG = logging.getLogger("null_store.bridge")
+
+UPSTREAM = UpstreamFetcher(int(os.environ.get("UPSTREAM_CONCURRENCY", "2")))
+store = BridgeStore(COVER_DIR)
+cache = {}
+TOPIC_PAGES = OrderedDict()
+TOPIC_LOCK = threading.Lock()
+
+
+def fetch(site, url, referer=None):
+    try:
+        r = UPSTREAM.fetch(site, url, referer)
+        if site.get("cookies"):
+            store.update_state(site.get("id") or "rt", auth_ok=True)
+        return r
+    except UpstreamError as exc:
+        abort(502, str(exc))
+
+
+def topic_page(site, url, refresh=False):
+    if not refresh:
+        with TOPIC_LOCK:
+            hit = TOPIC_PAGES.get(url)
+            if hit and time.time() - hit[0] < 120:
+                return hit[1]
+    text = fetch(site, url).text
+    with TOPIC_LOCK:
+        TOPIC_PAGES[url] = (time.time(), text)
+        while len(TOPIC_PAGES) > 64:
+            TOPIC_PAGES.popitem(last=False)
+    return text
+
+
+def load_index(name):
+    return store.load_index(name)
+
+
+def load_meta(name):
+    return store.load_meta(name)
+
+
+def get_meta(name, iid):
+    return store.get_meta(name, iid)
+PREFIX = ""
+CONFIG_PATH = os.environ.get("SITES_FILE", "sites.json")
+with open(CONFIG_PATH, encoding="utf-8") as f:
+    SITES = json.load(f)
+ID_OK = re.compile(r"[A-Za-z0-9_-]+")
+

@@ -1,3 +1,4 @@
+from helpers import patch_everywhere
 import os
 from bs4 import BeautifulSoup
 
@@ -5,7 +6,16 @@ os.environ.setdefault("SECRET_PREFIX", "pytest")
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-parser-tests")
 
 import app
-from app import chips_for, lang_label, parse_title, unknown_tokens
+from views import chips_for
+from titles import lang_label
+from titles import parse_title
+from titles import unknown_tokens
+import catalog
+import config
+import core
+import titles
+import topics
+import views
 
 
 def test_dark_souls_parenthesized_version_and_pipe_separator():
@@ -71,25 +81,25 @@ def test_ntsc_u_region_code_keeps_its_hyphen():
 
 
 def test_configured_hyphenated_region_token(monkeypatch):
-    monkeypatch.setattr(app, "REGION_ONLY", app.REGION_ONLY | {"CUSTOM-REGION"})
+    patch_everywhere(monkeypatch, "REGION_ONLY", titles.REGION_ONLY | {"CUSTOM-REGION"})
 
     assert parse_title("[PS4] Game [CUSTOM-REGION]")["region"] == ["CUSTOM-REGION"]
 
 
 def test_cards_hide_only_the_leading_playstation_tag():
-    card = app.card_html(
+    card = views.card_html(
         "games", "1", "[PS4 homebrew] PS4TORRENT Client", "1 MB", False
     )
     assert '<span class="card-title">PS4TORRENT Client</span>' in card
 
-    card = app.card_html("games", "2", "[PS4] [PS5] Game", "1 MB", False)
+    card = views.card_html("games", "2", "[PS4] [PS5] Game", "1 MB", False)
     assert '<span class="card-title">[PS5] Game</span>' in card
 
 
 def test_clean_card_exposes_release_metadata_and_size():
     parsed = parse_title("[PS4] Subnautica [USA] [RUS+ENG] [1.22]")
 
-    card = app.clean_card("rt", "1", parsed, "2.67 GB", False)
+    card = views.clean_card("rt", "1", parsed, "2.67 GB", False)
 
     assert "Subnautica" in card
     assert "USA" in card
@@ -99,15 +109,13 @@ def test_clean_card_exposes_release_metadata_and_size():
 
 
 def test_plain_games_page_exposes_release_metadata_and_size(monkeypatch):
-    monkeypatch.setattr(app, "site_or_404", lambda _name: {"cover": False})
-    monkeypatch.setattr(
-        app,
-        "listing",
+    patch_everywhere(monkeypatch, "site_or_404", lambda _name: {"cover": False})
+    patch_everywhere(monkeypatch, "listing",
         lambda *_args: [("12345", "[PS4] Hitman: Blood Money HD [USA] [RUS] [1.02]", "8.84 GB")],
     )
-    monkeypatch.setattr(app, "load_meta", lambda _name: {"12345": {"cusa": ["CUSA13612"]}})
+    patch_everywhere(monkeypatch, "load_meta", lambda _name: {"12345": {"cusa": ["CUSA13612"]}})
 
-    response = app.app.test_client().get(f"{app.PREFIX}/rt/games/")
+    response = app.app.test_client().get(f"{core.PREFIX}/rt/games/")
 
     assert response.status_code == 200
     assert b'data-nullstore-version="1.02"' in response.data
@@ -116,15 +124,15 @@ def test_plain_games_page_exposes_release_metadata_and_size(monkeypatch):
 
 
 def test_root_games_aggregates_sources_and_filters_by_source(monkeypatch):
-    monkeypatch.setattr(app, "SITES", {
+    patch_everywhere(monkeypatch, "SITES", {
         "alpha": {"label": "Alpha", "cover": False},
         "beta": {"label": "Beta", "cover": False},
     })
-    monkeypatch.setattr(app, "listing", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(app, "load_index", lambda name: {
+    patch_everywhere(monkeypatch, "listing", lambda *_args, **_kwargs: [])
+    patch_everywhere(monkeypatch, "load_index", lambda name: {
         "1": [f"[PS4] {name.title()} Game [USA] [1.01]", "2 GB"]
     })
-    monkeypatch.setattr(app, "load_meta", lambda _name: {})
+    patch_everywhere(monkeypatch, "load_meta", lambda _name: {})
 
     client = app.app.test_client()
     all_response = client.get("/games/")
@@ -146,15 +154,12 @@ def test_ensure_meta_backfills_descriptions_for_old_records(monkeypatch):
         "base": "https://example.invalid/forum",
         "topic": {"url": "{base}/viewtopic.php?t={id}", "title": "h1", "post_body": ".post_body"},
     }
-    monkeypatch.setattr(app, "load_meta", lambda _name: saved)
-    monkeypatch.setattr(
-        app,
-        "topic_page",
+    patch_everywhere(monkeypatch, "load_meta", lambda _name: saved)
+    patch_everywhere(monkeypatch, "get_meta", lambda _name, iid: saved.get(iid))
+    patch_everywhere(monkeypatch, "topic_page",
         lambda *_args: '<h1>Game</h1><div class="post_body">Год выпуска: 2014<br>Описание: Старая история.<hr></div>',
     )
-    monkeypatch.setattr(
-        app,
-        "save_meta",
+    patch_everywhere(monkeypatch, "save_meta",
         lambda _name, _iid, fields, flush=True, desc=None, topic_title=None: saved.__setitem__(
             "123",
             {
@@ -165,7 +170,7 @@ def test_ensure_meta_backfills_descriptions_for_old_records(monkeypatch):
         ),
     )
 
-    result = app.ensure_meta("rt", site, "123", flush=False)
+    result = topics.ensure_meta("rt", site, "123", flush=False)
 
     assert result["description"] == "Старая история."
     assert result["topic_title"] == "Game"
@@ -177,7 +182,7 @@ def test_post_parser_uses_site_specific_labels():
         "html.parser",
     )
 
-    fields, description = app.parse_post(
+    fields, description = topics.parse_post(
         soup, ".entry", {"year published": "Release year", "summary": "Description"}
     )
 
@@ -187,10 +192,8 @@ def test_post_parser_uses_site_specific_labels():
 
 def test_topic_page_contains_translated_values_in_initial_html(monkeypatch):
     monkeypatch.setenv("TRANSLATE_URL", "https://translation.invalid")
-    monkeypatch.setattr(app, "site_or_404", lambda _name: {})
-    monkeypatch.setattr(
-        app,
-        "topic_info",
+    patch_everywhere(monkeypatch, "site_or_404", lambda _name: {})
+    patch_everywhere(monkeypatch, "topic_info",
         lambda _name, _site, _iid, **_kwargs: {
             "title": "Game",
             "fields": [
@@ -200,16 +203,14 @@ def test_topic_page_contains_translated_values_in_initial_html(monkeypatch):
             "desc": "Русское описание",
         },
     )
-    monkeypatch.setattr(
-        app,
-        "mt",
+    patch_everywhere(monkeypatch, "mt",
         lambda text, *_args: {
             "Русское описание": "Translated description",
             "Россия": "Russia",
         }.get(text),
     )
 
-    response = app.app.test_client().get(f"{app.PREFIX}/rt/t/123/")
+    response = app.app.test_client().get(f"{core.PREFIX}/rt/t/123/")
 
     assert response.status_code == 200
     assert b"<td>Game region</td><td data-i=\"0\">Russia</td>" in response.data
@@ -218,15 +219,15 @@ def test_topic_page_contains_translated_values_in_initial_html(monkeypatch):
 
 
 def test_browse_has_back_link_to_plain_games(monkeypatch):
-    monkeypatch.setattr(app, "site_or_404", lambda _name: {})
-    monkeypatch.setattr(app, "load_index", lambda _name: {})
-    monkeypatch.setattr(app, "get_groups", lambda _name: ([], {}, {}))
+    patch_everywhere(monkeypatch, "site_or_404", lambda _name: {})
+    patch_everywhere(monkeypatch, "load_index", lambda _name: {})
+    patch_everywhere(monkeypatch, "get_groups", lambda _name: ([], {}, {}))
 
-    response = app.app.test_client().get(f"{app.PREFIX}/rt/browse/")
+    response = app.app.test_client().get(f"{core.PREFIX}/rt/browse/")
 
     assert response.status_code == 200
     assert (
-        f'href="{app.PREFIX}/rt/games/">&larr; Back</a>'.encode()
+        f'href="{core.PREFIX}/rt/games/">&larr; Back</a>'.encode()
         in response.data
     )
 
@@ -242,18 +243,18 @@ def test_multiword_flag_override_and_cached_parse_refresh(monkeypatch, tmp_path)
         "EDITION_RES",
         "IGNORE",
     ):
-        monkeypatch.setattr(app, name, getattr(app, name))
-    monkeypatch.setattr(app, "COVER_DIR", str(tmp_path))
-    monkeypatch.setattr(app, "PATTERNS_PATH", str(tmp_path / "_patterns.json"))
-    monkeypatch.setattr(app, "site_or_404", lambda _name: {})
-    monkeypatch.setattr(app, "load_index", lambda _name: {})
-    monkeypatch.setattr(app, "get_groups", lambda _name: ([], {}, {}))
-    monkeypatch.setattr(app, "GROUP_CACHE", {"stale": (None, None)})
-    monkeypatch.setattr(app, "LAST_UNKNOWN", {"game": {"DEBUG MENU"}})
-    app.save_patterns({"flags": []})
+        monkeypatch.setattr(titles, name, getattr(titles, name))
+    patch_everywhere(monkeypatch, "COVER_DIR", str(tmp_path))
+    patch_everywhere(monkeypatch, "PATTERNS_PATH", str(tmp_path / "_patterns.json"))
+    patch_everywhere(monkeypatch, "site_or_404", lambda _name: {})
+    patch_everywhere(monkeypatch, "load_index", lambda _name: {})
+    patch_everywhere(monkeypatch, "get_groups", lambda _name: ([], {}, {}))
+    patch_everywhere(monkeypatch, "GROUP_CACHE", {"stale": (None, None)})
+    patch_everywhere(monkeypatch, "LAST_UNKNOWN", {"game": {"DEBUG MENU"}})
+    titles.save_patterns({"flags": []})
 
     client = app.app.test_client()
-    page = client.get(f"{app.PREFIX}/games/check/")
+    page = client.get(f"{core.PREFIX}/games/check/")
     assert page.status_code == 200
     assert b'id="manual-token"' in page.data
     assert b'value="region"' in page.data
@@ -263,13 +264,13 @@ def test_multiword_flag_override_and_cached_parse_refresh(monkeypatch, tmp_path)
     assert b"Refresh parser" in page.data
 
     response = client.post(
-        f"{app.PREFIX}/games/check/apply/",
+        f"{core.PREFIX}/games/check/apply/",
         data={"kind": "flag", "token": "Debug Menu"},
     )
 
     assert response.status_code == 303
-    assert app.GROUP_CACHE == {}
-    assert app.LAST_UNKNOWN == {}
+    assert catalog.GROUP_CACHE == {}
+    assert catalog.LAST_UNKNOWN == {}
     parsed = parse_title(
         "[PS4] Gran Turismo Sport [USA] [Multi+RUS] [1.69] [Debug Menu]"
     )
@@ -279,14 +280,14 @@ def test_multiword_flag_override_and_cached_parse_refresh(monkeypatch, tmp_path)
         "[PS4] Gran Turismo Sport [USA] [DEBUG MENU]"
     )["flags"] == ["Debug Menu"]
 
-    app.save_patterns({"flags": []})
-    monkeypatch.setattr(app, "GROUP_CACHE", {"stale": (None, None)})
-    monkeypatch.setattr(app, "LAST_UNKNOWN", {"game": {"DEBUG MENU"}})
-    response = client.post(f"{app.PREFIX}/games/check/refresh/")
+    titles.save_patterns({"flags": []})
+    patch_everywhere(monkeypatch, "GROUP_CACHE", {"stale": (None, None)})
+    patch_everywhere(monkeypatch, "LAST_UNKNOWN", {"game": {"DEBUG MENU"}})
+    response = client.post(f"{core.PREFIX}/games/check/refresh/")
 
     assert response.status_code == 303
-    assert app.GROUP_CACHE == {}
-    assert app.LAST_UNKNOWN == {}
+    assert catalog.GROUP_CACHE == {}
+    assert catalog.LAST_UNKNOWN == {}
     parsed = parse_title(
         "[PS4] Gran Turismo Sport [USA] [Multi+RUS] [1.69] [Debug Menu]"
     )

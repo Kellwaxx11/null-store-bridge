@@ -1,8 +1,12 @@
+from helpers import patch_everywhere
 import os
 
 import app
 import refresh_worker
 from storage import BridgeStore
+import catalog
+import config as config_mod
+import core
 
 
 def test_refresh_settings_use_generic_source_configuration():
@@ -30,8 +34,8 @@ def test_refresh_settings_use_generic_source_configuration():
 
 
 def test_listing_enrichment_is_bounded_and_source_agnostic(monkeypatch, tmp_path):
-    monkeypatch.setattr(app, "store", BridgeStore(str(tmp_path)))
-    monkeypatch.setattr(app, "COVER_DIR", str(tmp_path))
+    patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
+    patch_everywhere(monkeypatch, "COVER_DIR", str(tmp_path))
     site = {"topic": {"url": "{base}/topic/{id}"}, "base": "https://example.invalid"}
 
     refresh_worker.schedule_items(
@@ -41,8 +45,8 @@ def test_listing_enrichment_is_bounded_and_source_agnostic(monkeypatch, tmp_path
         {"enrichment_batch": 2, "topic_seconds": 86400, "cover_seconds": 86400},
     )
 
-    assert app.store.job_count("example") == 2
-    assert app.store.claim_job()["site"] == "example"
+    assert core.store.job_count("example") == 2
+    assert core.store.claim_job()["site"] == "example"
 
 
 def test_disabled_global_auto_fetch_overrides_site(monkeypatch):
@@ -53,8 +57,8 @@ def test_disabled_global_auto_fetch_overrides_site(monkeypatch):
 
 def test_catalog_refresh_uses_configured_upstream_page(monkeypatch, tmp_path):
     store = BridgeStore(str(tmp_path))
-    monkeypatch.setattr(app, "store", store)
-    monkeypatch.setattr(app, "parse_listing", lambda _site, page: [(str(page), "Game", "1 GB")])
+    patch_everywhere(monkeypatch, "store", store)
+    patch_everywhere(monkeypatch, "parse_listing", lambda _site, page: [(str(page), "Game", "1 GB")])
     monkeypatch.setattr(refresh_worker, "schedule_items", lambda *_args: None)
 
     items, error = refresh_worker.fetch_listing(

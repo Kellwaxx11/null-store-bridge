@@ -1,46 +1,234 @@
 # NULL_store Bridge
 
-A configurable source bridge for NULL_store. Each upstream catalog is defined in `sites.json`; the bridge serves listings, metadata, descriptions, covers, and download metadata through the same source API.
+A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null-store-ps4) on the PS4. Each upstream catalogue is described in `sites.json`. The bridge scrapes and caches listings, metadata, descriptions, covers and torrent files, then serves them through one stable HTTP API that NULL_store (or any browser) can use.
 
-## Run with Docker Compose
+- Fast: pages are served from a local SQLite catalogue, never from a live upstream request.
+- Polite: a separate worker refreshes the catalogue slowly in the background.
+- Readable: release titles are parsed into platform, edition, region, languages and version, and releases of the same game are grouped.
+- Translated: Russian descriptions and field values are machine-translated with a local LibreTranslate container.
 
-1. Copy `.env.example` to `.env` and set the source credentials you use.
-2. Set credentials or cookies for each upstream that needs authentication. The checked-in `.env.example` contains only empty placeholders.
-3. Start the bridge and local translator:
+## Architecture
+
+Docker Compose runs three containers from one project:
+
+| Container | Role |
+| --- | --- |
+| `null-store-bridge` | Web app (gunicorn, 1 worker, 6 threads) on port `8099`. Serves everything below. |
+| `null-store-refresh` | Refresh worker. Walks listing pages slowly and fills in topic metadata and covers. |
+| `libretranslate` | Local Russian to English translator. Optional. |
+
+The web app and the worker share one SQLite database and one data volume (`null-store-bridge-data`), so no state lives only in memory.
+
+### Source layout
+
+| File | Purpose |
+| --- | --- |
+| `app.py` | Flask app, rate limiter, all routes |
+| `core.py`, `config.py` | Shared settings, `SITES`, store, caches, upstream page fetching |
+| `titles.py` | Title parsing, parser patterns, release grouping |
+| `topics.py` | Topic pages, post parsing, metadata storage, translation |
+| `catalog.py` | Listing scrape, live search, saved-index paging, grouping cache |
+| `media.py` | Covers, torrent cache, magnet links |
+| `views.py` | HTML shell, CSS, card builders |
+| `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
+| `upstream.py` | HTTP client with form login, cookies and browser impersonation |
+| `cookie_store.py` | Saves cookies from the `/auth/` page without logging them |
+| `refresh_worker.py` | The background worker |
+
+## Quick start
+
+1. Copy the example settings and fill in what you use:
+
+   ```sh
+   cp .env.example .env
+   ```
+
+2. Set either `RT_USERNAME` and `RT_PASSWORD`, or the two cookies, or paste the cookies later at `/auth/`.
+3. Start everything:
 
    ```sh
    docker compose up -d --build
    ```
 
-The bridge listens on port `8099`. SQLite state, covers, and translation cache persist in the `null-store-bridge-data` Docker volume. The root catalogue combines cached entries from configured scrapers: `http://127.0.0.1:8099/games/`. Use its source filter to view one scraper, or open a source directly at `/rt/games/`.
+4. Open `http://<mini-pc-ip>:8099/games/`. The catalogue fills as the worker runs, so expect it to grow over the first hours.
 
-Compose runs a separate refresh worker. It refreshes the newest listing on a configured interval, walks older pages at a slower pace, and queues topic metadata and cover refreshes. The web app serves cached metadata while those jobs run, so opening a game does not need to wait for the upstream site. Failed jobs retry with increasing delays. `/status/` reports source refresh times, errors, page position, and queued work; `/health/` is the container health endpoint.
+Check the system at any time:
 
-Open `/auth/` in a desktop or Android browser to update RuTracker cookies manually. Copy `cf_clearance` and `bb_session` from the browser's cookie storage and paste them into the form. It tests the connection, updates `.env`, and updates the running bridge and worker without a restart. The browser pages show a warning when a source check reports an authentication failure. The PS4 Catalog source window checks the bridge status during catalogue refresh and shows the same warning.
+```sh
+curl http://localhost:8099/health/
+curl http://localhost:8099/status/
+docker compose logs -f refresh-worker
+```
 
-The cookie form is served over the bridge's HTTP connection. Use it only on a trusted home network, and do not share the cookie values.
+## Configuration
 
-## Adding another upstream
+All settings live in `.env` (see `.env.example` for comments). Each variable should appear once. `0` for any rate limit means unlimited.
 
-Add a site object to `sites.json` with a unique key and `id`, `label`, `base`, listing selectors, and route templates. The `auto_fetch` block controls polling and enrichment for that site. Optional `topic`, `cover`, and `search` blocks describe its corresponding pages. Selectors and field labels are per site, so markup differences do not need RuTracker-specific code.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `RT_USERNAME`, `RT_PASSWORD` | empty | RuTracker account login |
+| `RT_CF_CLEARANCE`, `RT_BB_SESSION` | empty | Cookie fallback; updated automatically by `/auth/` |
+| `RT_UA` | empty | User-Agent for upstream requests (match your browser) |
+| `CATALOG_ONLY` | `1` | Serve browsing from the saved catalogue only |
+| `LIVE_SEARCH` | `0` | Search upstream from the browse page and add new results |
+| `LIVE_MIN_INTERVAL` | `6` | Seconds between live upstream searches |
+| `SEARCH_PER_PAGE` | `60` | Page size for `/games/` and browse results |
+| `AUTO_FETCH_ENABLED` | `1` | `0` disables the worker for all sources |
+| `AUTO_FETCH_POLL_SECONDS` | `15` | Worker polling interval |
+| `AUTO_FETCH_JOBS_PER_POLL` | `4` | Jobs started per poll |
+| `TOPIC_REFRESH_DAYS` | `7` | Default topic metadata age limit (site setting wins) |
+| `UPSTREAM_CONCURRENCY` | `2` | Simultaneous upstream requests |
+| `COVER_MAX_AGE_DAYS` | `30` | Cover re-download age |
+| `NONE_RETRY_DAYS` | `7` | Retry delay for games without a cover |
+| `TORRENT_CACHE_DAYS` | `30` | Cached `.torrent` lifetime |
+| `LIST_PER_IP_MIN` | `60` | Listing requests per IP per minute |
+| `IMG_PER_IP_MIN` | `300` | Cover requests per IP per minute |
+| `DL_PER_IP_HOUR` | `20` | Torrent downloads per IP per hour |
+| `DL_GLOBAL_HOUR` | `60` | Torrent downloads per hour, all clients |
+| `TRANSLATE_URL` | set by Compose | LibreTranslate address; empty disables translation |
+| `TRANSLATE_KEY` | empty | API key for a keyed LibreTranslate |
+| `LOG_LEVEL` | `INFO` | Log verbosity |
+| `GUNICORN_CMD_ARGS` | unset | Extra gunicorn flags, for example `--access-logfile -` |
+| `SITES_FILE`, `COVER_DIR`, `COOKIE_SYNC_FILE`, `COOKIE_ENV_PATH` | see `.env.example` | Paths; Compose sets them to match its volumes |
 
-For authenticated sites, configure `login` with `url`, `username_env`, `password_env`, and form `fields`; optional `encoding`, `success_cookie`, and `session_seconds` control form login behavior. Or define a `cookies` map from cookie names to environment variable names. Login and configured cookies are both supported, with cookies used as a fallback if a login session fails. Put credentials only in the local `.env` file.
+`.env` is mounted read-write into the web container so the `/auth/` page can update the two cookie lines. Keep `.env` out of version control.
 
-Refresh options per site:
+## Endpoints
 
-| Setting | Purpose | Default |
+`<source>` is a key from `sites.json` (the default is `rt`). Page routes end with a slash; the same path without it answers `308` and redirects. Use the slash form in NULL_store.
+
+### System
+
+| Method and path | Returns |
+| --- | --- |
+| `GET /health/` | `{"status":"ok"}`, used by the container health check |
+| `GET /status/` | JSON per source: last refresh, errors, auth state, deep-scan page, queued jobs, next refresh in seconds |
+| `GET /auth/` | Cookie settings page (HTML) |
+| `POST /auth/` | Saves `cf_clearance` and `bb_session`, tests the connection, updates `.env` and the running worker |
+
+### Catalogue and browsing
+
+| Method and path | Returns |
+| --- | --- |
+| `GET /games/` and `/games/page/<n>/` | Combined catalogue of every source. Optional `?source=<key>` filters to one source |
+| `GET /<source>/games/` and `/<source>/games/page/<n>/` | One source's catalogue, newest first. This is the listing NULL_store reads |
+| `GET /<source>/browse/` | Search and browse page. Query: `q` (search words), `view=grid\|list`, `group=0\|1` (group releases of one game), `page` |
+| `GET /<source>/g/<group-id>/` | One game with all of its releases (editions, regions, versions) |
+| `POST /<source>/refresh-now/` | Asks the worker to re-fetch the newest page now. Allowed once per hour (`429` otherwise). Redirects back |
+
+### Game pages and files
+
+| Method and path | Returns |
+| --- | --- |
+| `GET /<source>/t/<id>/` | Game page: title, cover, fields, translated description, download button, magnet link. Includes `nullstore-field` and `nullstore-description` meta tags for the PS4 app |
+| `GET /<source>/t/<id>/magnet` | `{"magnet": "magnet:?xt=..."}` or `null`, built from the cached `.torrent` |
+| `GET /<source>/t/<id>/tr` | `{"translated": bool, "desc": "...", "fields": {...}}` translated metadata (JSON) |
+| `GET /<source>/dl/<id>.torrent` | The `.torrent` file; cached after the first download. Uses the download rate limits |
+| `GET /<source>/img/<id>.jpg` | Cover image (queued for download if missing; `404` if the game has none). Cached for 7 days by clients |
+
+### Parser tools
+
+| Method and path | Returns |
+| --- | --- |
+| `GET /<source>/check/` | Report of title tokens the parser does not recognise, with a form to classify each one |
+| `POST /<source>/check/apply/` | Saves a classification (`token`, `kind` = region, language, flag or ignore, optional `lname`) to `patterns.json` and applies it immediately |
+| `POST /<source>/check/refresh/` | Reloads `patterns.json` after you edit it by hand |
+
+Rate limits apply per client IP: `/dl/` paths use `DL_PER_IP_HOUR` and `DL_GLOBAL_HOUR`, `/img/` paths use `IMG_PER_IP_MIN`, and everything else uses `LIST_PER_IP_MIN`. Exceeded limits return `429` with `Retry-After`.
+
+## Using it from NULL_store
+
+Add a custom source on the PS4 with your mini-PC's LAN IP as the base, for example `http://192.168.0.199:8099`. Use the IP, not a `.local` name, because the PS4 does not resolve mDNS names reliably. The listing is `/rt/games/` and further pages are `/rt/games/page/{page}/`. HTTP is supported by the patched fork on its `dev` branch. Game pages and covers are fetched from the same base.
+
+## Authentication
+
+Choose one:
+
+- **Account login:** set `RT_USERNAME` and `RT_PASSWORD`. The bridge logs in with a form post and keeps the session.
+- **Cookies:** open `/auth/` on a desktop or Android browser, copy `cf_clearance` and `bb_session` from the browser's cookie storage, and paste them in. The page tests the connection, updates `.env`, and updates the running bridge and worker without a restart.
+
+Cookies are used as a fallback when a login session fails. Some sites still need a valid anti-bot clearance cookie even after a successful login. Browser pages show a warning when a source check fails authentication; the PS4 source window shows the same warning. The form is served over plain HTTP, so use it only on a trusted home network.
+
+## Refresh worker
+
+The worker refreshes the newest listing page on an interval, walks older pages one at a time, and queues topic metadata and cover jobs. The web app serves cached data meanwhile, so opening a game never waits on the upstream site. Failed jobs retry with growing delays (up to 24 hours).
+
+| `auto_fetch` setting | Purpose | Default |
 | --- | --- | ---: |
 | `enabled` | Enable the worker for this source | `true` |
 | `latest_interval_seconds` | Refresh the first listing page | `1800` |
 | `archive_interval_seconds` | Advance through older pages | `600` |
 | `max_pages` | Deepest upstream listing page to visit | `20` |
 | `topic_refresh_days` | Refresh cached topic metadata after this age | `7` |
-| `enrichment_batch` | Maximum topic and cover jobs queued per listing fetch | `24` |
+| `enrichment_batch` | Topic and cover jobs queued per listing fetch | `24` |
 | `workers` | Concurrent enrichment jobs for this source | `2` |
 
-`AUTO_FETCH_ENABLED=0` disables the worker globally. Keep refresh intervals respectful of each site's rules and capacity.
+Keep intervals respectful of each site's rules and capacity.
 
-Some sites may still require a valid anti-bot clearance cookie even after a successful account login.
+## Adding another upstream
+
+Add an object to `sites.json` with a unique key and `id`, `label`, `base`, listing selectors and route templates.
+
+| Key | Meaning |
+| --- | --- |
+| `listing_url` | Listing page URL; placeholders `{base}`, `{page}`, `{offset}` |
+| `per_page`, `merge_pages` | Items per upstream page; upstream pages merged into one served page |
+| `item`, `title`, `id_regex`, `size`, `require_size` | CSS selectors for each row, its title link, topic id pattern and size; skip rows without a size when `require_size` is true |
+| `download_url`, `referer_url`, `torrent_magic` | Torrent URL template, referer to send, and the first byte(s) a real torrent starts with |
+| `cover` | `topic_url`, CSS `selector` and `attrs` to read the image address from |
+| `topic` | `url`, `title`, `magnet` selectors and optional `post_body` selector for the description area |
+| `labels` | Per-site map of field labels to canonical names |
+| `translation` | `source` and `target` language codes (default `ru` to `en`) |
+| `search` | Live search: `url` (`{q}`, `{offset}`), row selectors, `per_page`, `pages` |
+| `login` | `url`, `username_env`, `password_env`, form `fields`; optional `encoding`, `success_cookie`, `session_seconds` |
+| `cookies` | Map of cookie names to the environment variables that hold them |
+| `user_agent_env`, `impersonate`, `accept_language` | Request identity settings |
+| `auto_fetch` | Worker settings (table above) |
+
+Selectors and labels are per site, so markup differences need no site-specific code. Put credentials only in `.env`.
+
+## Parser patterns and grouping
+
+Release titles such as `[PS4] Game (EUR) [CUSA12345] [v1.05] [Multi]` are parsed into platform, edition, region, languages, version and flags. Releases of one game are grouped by normalised name and by shared title IDs (CUSA codes).
+
+- Open `/<source>/check/` to see unrecognised tokens and classify them with the form. Choices are saved in `patterns.json` and apply immediately.
+- Optional `aliases.json` in the data volume lists names that should be merged into one group, as arrays of name lists.
+
+## Translation
+
+When `TRANSLATE_URL` is set, Cyrillic descriptions and field values are translated through LibreTranslate and cached on disk by text hash. Game pages use only cached translations so they open instantly, and a background thread translates anything missing. The PS4 does not run page JavaScript, so translations must be cached before the HTML is generated.
+
+## Data and backups
+
+Everything persistent is in the `null-store-bridge-data` volume, mounted at `/data/covers`:
+
+| Path | Content |
+| --- | --- |
+| `bridge.sqlite3` | Catalogue index, topic metadata, job queue, refresh state |
+| `<source>_<id>.jpg` etc. | Cached covers; `.none` marks games without one |
+| `torrents/` | Cached `.torrent` files |
+| `tr_*.txt` | Translation cache |
+| `patterns.json`, `aliases.json` | Parser overrides |
+| `_cookies.json` | Cookies saved by `/auth/` |
+
+Back up the volume before upgrades:
+
+```sh
+docker run --rm -v null-store-bridge-data:/data -v "$PWD":/backup alpine tar czf /backup/bridge-data.tgz -C /data .
+```
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| Page returns `308` | Missing trailing slash. Use `/rt/games/` |
+| PS4 shows no games but a browser works | Use the LAN IP in the source, not a `.local` name; check the port is reachable |
+| `502 upstream returned 403` | Cloudflare or expired cookies. Refresh the cookies at `/auth/` and make sure `RT_UA` matches that browser |
+| Warning banner about authentication | The last upstream check failed; update cookies at `/auth/` |
+| Game page has no description | Topic not fetched yet. The worker queues it on first view; force one with a refresh job or wait for the next poll |
+| Descriptions still Russian | Check `TRANSLATE_URL` and that the `libretranslate` container is running; translations appear after the first background pass |
+| `429 Too many requests` | A rate limit was hit; raise it in `.env` or set it to `0` on a private LAN |
+| Catalogue stays small | Worker disabled, `max_pages` low, or intervals long in `sites.json`; see `/status/` |
 
 ## Tests
 
@@ -48,3 +236,7 @@ Some sites may still require a valid anti-bot clearance cookie even after a succ
 python -m pip install -r requirements.txt pytest
 python -m pytest -q
 ```
+
+## Security notes
+
+The bridge has no login of its own. Run it on a trusted LAN and do not forward port `8099` to the internet. `/auth/` accepts cookie changes from anyone who can reach it, and the cookie file and `.env` hold secrets in plain text. If you ever expose it, put it behind a reverse proxy with authentication first.

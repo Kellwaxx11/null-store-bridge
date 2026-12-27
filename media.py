@@ -1,0 +1,245 @@
+"""Cover downloads, torrent cache and magnet link building."""
+
+import glob
+import hashlib
+import os
+import time
+from urllib.parse import quote
+from urllib.parse import urljoin
+from urllib.parse import urlparse
+from bs4 import BeautifulSoup
+from upstream import UpstreamError
+from config import COVER_DIR
+from core import UPSTREAM
+from core import store
+from core import fetch
+from core import topic_page
+from core import SITES
+from core import ID_OK
+
+MAX_IMG_BYTES = 5 * 1024 * 1024
+COVER_MAX_AGE = float(os.environ.get("COVER_MAX_AGE_DAYS", "30")) * 86400
+NONE_RETRY = float(os.environ.get("NONE_RETRY_DAYS", "7")) * 86400
+EXT_BY_MIME = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+IMG_HEADERS = {
+    "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+    "Sec-Fetch-Dest": "image",
+    "Sec-Fetch-Mode": "no-cors",
+    "Sec-Fetch-Site": "cross-site",
+}
+TORRENT_DIR = os.path.join(COVER_DIR, "torrents")
+TORRENT_CACHE_SECONDS = float(os.environ.get("TORRENT_CACHE_DAYS", "30")) * 86400
+MAGNET_MISS = {}
+
+
+def torrent_path(name, iid):
+    if name not in SITES or not ID_OK.fullmatch(iid):
+        return None
+    return os.path.join(TORRENT_DIR, f"{name}_{iid}.torrent")
+
+
+def torrent_cached(name, iid):
+    path = torrent_path(name, iid)
+    if path and os.path.exists(path) and time.time() - os.path.getmtime(path) < TORRENT_CACHE_SECONDS:
+        with open(path, "rb") as handle:
+            return handle.read()
+    return None
+
+
+def torrent_store(name, iid, data):
+    path = torrent_path(name, iid)
+    if not path or not data.startswith(b"d"):
+        return
+    os.makedirs(TORRENT_DIR, exist_ok=True)
+    with open(path + ".part", "wb") as handle:
+        handle.write(data)
+    os.replace(path + ".part", path)
+
+
+def _bskip(b, i):
+    c = b[i:i + 1]
+    if c == b"i":
+        return b.index(b"e", i) + 1
+    if c in (b"l", b"d"):
+        i += 1
+        while b[i:i + 1] != b"e":
+            i = _bskip(b, i)
+        return i + 1
+    colon = b.index(b":", i)
+    return colon + 1 + int(b[i:colon])
+
+
+def torrent_info_bytes(data):
+    i = 1
+    while data[i:i + 1] != b"e":
+        colon = data.index(b":", i)
+        n = int(data[i:colon])
+        key = data[colon + 1:colon + 1 + n]
+        i = colon + 1 + n
+        end = _bskip(data, i)
+        if key == b"info":
+            return data[i:end]
+        i = end
+    return None
+
+
+def cached_magnet(name, site, iid, fetch_missing=True):
+    try:
+        data = torrent_cached(name, iid)
+        if data is None:
+            if not fetch_missing:
+                return None
+            if time.time() - MAGNET_MISS.get((name, iid), 0) < 600:
+                return None
+            MAGNET_MISS[(name, iid)] = time.time()
+            url = site["download_url"].format(base=site["base"], id=iid)
+            ref = (site.get("referer_url") or "").format(base=site["base"], id=iid) or None
+            data = fetch(site, url, ref).content
+            if not data.startswith(site.get("torrent_magic", "d").encode()):
+                return None
+            torrent_store(name, iid, data)
+        info = torrent_info_bytes(data)
+        if not info:
+            return None
+        indexed = get_index_entry(name, iid)
+        title = indexed[0] if isinstance(indexed, list) and indexed else iid
+        return "magnet:?xt=urn:btih:" + hashlib.sha1(info).hexdigest() + "&dn=" + quote(title)
+    except Exception:
+        return None
+
+
+def get_index_entry(name, iid):
+    return store.get_index_entry(name, iid)
+
+
+def cover_base(name, iid):
+    return os.path.join(COVER_DIR, f"{name}_{iid}")
+
+
+def cover_file(base):
+    for path in glob.glob(glob.escape(base) + ".*"):
+        if path.endswith((".none", ".part", ".log")):
+            continue
+        return path
+    return None
+
+
+def mime_of(r):
+    return (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+
+
+def download_image(url, referer, site):
+    last = None
+    for ref in (referer, None):
+        try:
+            r = UPSTREAM.fetch(site, url, ref, IMG_HEADERS)
+        except UpstreamError as exc:
+            last = exc
+            continue
+        last = r
+        if r.status_code == 200 and mime_of(r) in EXT_BY_MIME:
+            return r
+    if isinstance(last, Exception):
+        raise RuntimeError(f"cover host unreachable: {urlparse(url).netloc}") from last
+    return last
+
+
+def download_cover(name, site, iid, base):
+    cfg = site["cover"]
+    topic_url = cfg["topic_url"].format(base=site["base"], id=iid)
+    soup = BeautifulSoup(topic_page(site, topic_url), "html.parser")
+    el = soup.select_one(cfg["selector"])
+    img_url = None
+    if el:
+        for attr in cfg.get("attrs", ["title", "src"]):
+            v = (el.get(attr) or "").strip()
+            if v.startswith("//"):
+                v = "https:" + v
+            if v.startswith("http"):
+                img_url = v
+                break
+    if not img_url:
+        return None
+
+    r = download_image(img_url, topic_url, site)
+    ctype = mime_of(r)
+
+    if r.status_code == 200 and ctype in ("text/html", "application/xhtml+xml"):
+        page = BeautifulSoup(r.text, "html.parser")
+        meta = page.select_one(
+            'meta[property="og:image"], meta[name="twitter:image"], '
+            'link[rel="image_src"]'
+        )
+        cand = ""
+        if meta:
+            cand = (meta.get("content") or meta.get("href") or "").strip()
+        if cand:
+            r = download_image(urljoin(img_url, cand), img_url, site)
+            ctype = mime_of(r)
+
+    ext = EXT_BY_MIME.get(ctype)
+    host = urlparse(img_url).netloc
+    if r.status_code != 200 or not ext:
+        raise RuntimeError(
+            f"cover fetch failed ({r.status_code}, {ctype}) from {host}"
+        )
+    if len(r.content) > MAX_IMG_BYTES:
+        raise RuntimeError(f"cover too large from {host}")
+    final = f"{base}.{ext}"
+    with open(base + ".part", "wb") as f:
+        f.write(r.content)
+    os.replace(base + ".part", final)
+    return final
+
+
+def age(path):
+    return time.time() - os.path.getmtime(path)
+
+
+def postpone(path):
+    t = time.time() - max(0.0, COVER_MAX_AGE - 86400)
+    try:
+        os.utime(path, (t, t))
+    except OSError:
+        pass
+
+
+def get_cover(name, site, iid):
+    base = cover_base(name, iid)
+    none = base + ".none"
+    if os.path.exists(none):
+        if age(none) < NONE_RETRY:
+            return None
+        try:
+            os.remove(none)
+        except OSError:
+            return None
+    existing = cover_file(base)
+    if existing and age(existing) < COVER_MAX_AGE:
+        return existing
+    try:
+        path = download_cover(name, site, iid, base)
+    except Exception:
+        if existing:
+            postpone(existing)
+            return existing
+        raise
+    if path is None:
+        if existing:
+            postpone(existing)
+            return existing
+        open(none, "w").close()
+        return None
+    if existing and existing != path:
+        try:
+            os.remove(existing)
+        except OSError:
+            pass
+    return path
+

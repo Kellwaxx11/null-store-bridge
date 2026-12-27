@@ -1,3 +1,4 @@
+from helpers import patch_everywhere
 import os
 
 os.environ.setdefault("SECRET_PREFIX", "pytest")
@@ -5,11 +6,12 @@ os.environ.setdefault("COVER_DIR", "/tmp/null-store-auth-tests")
 
 import app
 from storage import BridgeStore
+import core
 
 
 def test_cookie_settings_page_is_available_and_does_not_render_saved_values(monkeypatch, tmp_path):
-    monkeypatch.setattr(app, "store", BridgeStore(str(tmp_path)))
-    response = app.app.test_client().get(f"{app.PREFIX}/auth/")
+    patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
+    response = app.app.test_client().get(f"{core.PREFIX}/auth/")
 
     assert response.status_code == 200
     assert b"cf_clearance" in response.data
@@ -20,14 +22,14 @@ def test_cookie_settings_page_is_available_and_does_not_render_saved_values(monk
 
 def test_cookie_settings_save_verifies_source_and_sets_auth_status(monkeypatch, tmp_path):
     store = BridgeStore(str(tmp_path))
-    monkeypatch.setattr(app, "store", store)
-    monkeypatch.setattr(app, "save_cookies", lambda *_args: 456.0)
-    monkeypatch.setattr(app.UPSTREAM, "reset_sessions", lambda: None)
-    monkeypatch.setattr(app.UPSTREAM, "fetch", lambda *_args: object())
+    patch_everywhere(monkeypatch, "store", store)
+    patch_everywhere(monkeypatch, "save_cookies", lambda *_args: 456.0)
+    monkeypatch.setattr(core.UPSTREAM, "reset_sessions", lambda: None)
+    monkeypatch.setattr(core.UPSTREAM, "fetch", lambda *_args: object())
     client = app.app.test_client()
 
     response = client.post(
-        f"{app.PREFIX}/auth/",
+        f"{core.PREFIX}/auth/",
         data={"cf_clearance": "private-clearance", "bb_session": "private-session"},
     )
 
@@ -41,9 +43,9 @@ def test_cookie_settings_save_verifies_source_and_sets_auth_status(monkeypatch, 
 def test_status_endpoint_exposes_auth_warning_without_cookie_values(monkeypatch, tmp_path):
     store = BridgeStore(str(tmp_path))
     store.update_state("rt", auth_ok=False, last_job_error="upstream returned 403")
-    monkeypatch.setattr(app, "store", store)
+    patch_everywhere(monkeypatch, "store", store)
 
-    response = app.app.test_client().get(f"{app.PREFIX}/status/")
+    response = app.app.test_client().get(f"{core.PREFIX}/status/")
     data = response.get_json()["sources"][0]
 
     assert data["auth_required"] is True
