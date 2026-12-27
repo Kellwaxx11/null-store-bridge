@@ -559,6 +559,41 @@ def torrent_cache_write(resp):
     return resp
 
 
+def meta_desc(text, limit=2900):
+    text = " ".join((text or "").split())
+    cut = False
+    while len(escape(text, quote=True).encode("utf-8")) > limit:
+        text = text[: int(len(text) * 0.9)]
+        cut = True
+    if cut:
+        space = text.rfind(" ")
+        if space > len(text) * 0.7:
+            text = text[:space]
+        text = text.rstrip() + "…"
+    return text
+
+
+TR_WARM = set()
+
+
+def warm_translation(info, name, iid, site):
+    key = (name, iid)
+    text = (info.get("desc", "") or "") + " ".join(str(v) for _, v in (info.get("fields") or []))
+    if key in TR_WARM or not CYR.search(text):
+        return
+    TR_WARM.add(key)
+
+    def run():
+        try:
+            translated_topic(info, name, iid, site)
+        except Exception:
+            pass
+        finally:
+            TR_WARM.discard(key)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
 def site_or_404(name):
     if name not in SITES:
         abort(404)
@@ -1902,6 +1937,7 @@ def item(name, iid):
         abort(404)
     info = topic_info(name, site, iid)
     translated_desc, translated_fields, translated = translated_topic(info, name, iid, site, only_cached=True)
+    warm_translation(info, name, iid, site)
     title = info.get("title") or f"Topic {iid}"
     parts = ['<div class="detail">']
     fields = info.get("fields") or []
@@ -1914,7 +1950,7 @@ def item(name, iid):
         )
     if translated_desc:
         parts.append(
-            f'<meta name="nullstore-description" content="{escape(translated_desc, quote=True)}">'
+            f'<meta name="nullstore-description" content="{escape(meta_desc(translated_desc), quote=True)}">'
         )
     if site.get("cover"):
         parts.append(

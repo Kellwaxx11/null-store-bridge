@@ -25,11 +25,11 @@
     "merge_pages": 4,
     "auto_fetch": {
       "enabled": true,
-      "latest_interval_seconds": 86400,
-      "archive_interval_seconds": 86400,
+      "latest_interval_seconds": 3600,
+      "archive_interval_seconds": 900,
       "max_pages": 100,
       "topic_refresh_days": 30,
-      "enrichment_batch": 5,
+      "enrichment_batch": 10,
       "workers": 1
     },
     "item": "tr.hl-tr",
