@@ -38,14 +38,26 @@ def _build_nullstore_json(base_url, source_filter="all"):
     for key, site in SITES.items():
         if source_filter != "all" and key != source_filter:
             continue
+        label = site.get("label", key)
         sources.append({
-            "id": key,
-            "name": site.get("label", key),
-            "baseUrl": base,
-            "listingUrl": f"{base}{PREFIX}/{key}/games/",
-            "pageUrlTemplate": f"{base}{PREFIX}/{key}/games/page/{{page}}/",
+            "id": f"{key}-null-bridge",
+            "label": f"{label} Bridge",
+            "base": base,
+            "listing": f"{PREFIX}/{key}/games/",
+            "pageListing": f"{PREFIX}/{key}/games/page/{{page}}/",
+            "maxPages": 50,
+            "enabled": True,
+            "shape": {
+                "item": "article.card",
+                "title": ".card-title",
+                "size": ".card-size",
+                "imageAttributes": ["src"],
+                "linkClasses": ["download-button"],
+                "linkMarkers": [".torrent"],
+                "blocked": [],
+            },
         })
-    return {"sources": sources}
+    return {"version": 1, "sources": sources}
 
 
 def register_sites_admin(app):
