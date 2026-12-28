@@ -25,7 +25,7 @@ services:
       start_period: 30s
 
   refresh-worker:
-    build: .
+    image: ghcr.io/kellwaxx11/null-store-bridge:latest
     container_name: null-store-refresh
     restart: unless-stopped
     command: ["python", "refresh_worker.py"]
