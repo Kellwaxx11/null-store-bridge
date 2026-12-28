@@ -30,6 +30,7 @@ The web app and the worker share one SQLite database and one data volume (`null-
 | `catalog.py` | Listing scrape, live search, saved-index paging, grouping cache |
 | `media.py` | Covers, torrent cache, magnet links |
 | `views.py` | HTML shell, CSS, card builders |
+| `sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
 | `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
 | `upstream.py` | HTTP client with form login, cookies and browser impersonation |
 | `cookie_store.py` | Saves cookies from the `/auth/` page without logging them |
@@ -44,13 +45,21 @@ The web app and the worker share one SQLite database and one data volume (`null-
    ```
 
 2. Set either `RT_USERNAME` and `RT_PASSWORD`, or the two cookies, or paste the cookies later at `/auth/`.
-3. Start everything:
+3. Start everything (pulls the prebuilt image from GHCR — no build required):
 
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
 
-4. Open `http://<mini-pc-ip>:8099/games/`. The catalogue fills as the worker runs, so expect it to grow over the first hours.
+   If upgrading from an older root-owned `null-store-bridge-data` volume (the container now runs as non-root `appuser`, UID `999`), run this once first:
+
+   ```sh
+   docker run --rm -v null-store-bridge-data:/data alpine chown -R 999:999 /data
+   ```
+
+   To build from source instead, replace `image:` with `build: .` in `compose.yml` and run `docker compose up -d --build`.
+
+4. Open `http://<mini-pc-ip>:8099/games/` (or `http://<mini-pc-ip>:8099/sites/` to add sources and export the JSON for NULL_store). The catalogue fills as the worker runs, so expect it to grow over the first hours.
 
 Check the system at any time:
 
@@ -88,6 +97,7 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `TRANSLATE_URL` | set by Compose | LibreTranslate address; empty disables translation |
 | `TRANSLATE_KEY` | empty | API key for a keyed LibreTranslate |
 | `LOG_LEVEL` | `INFO` | Log verbosity |
+| `TRUST_PROXY` | `0` | Set to `1` only when behind a reverse proxy to trust `X-Forwarded-For` |
 | `GUNICORN_CMD_ARGS` | unset | Extra gunicorn flags, for example `--access-logfile -` |
 | `SITES_FILE`, `COVER_DIR`, `COOKIE_SYNC_FILE`, `COOKIE_ENV_PATH` | see `.env.example` | Paths; Compose sets them to match its volumes |
 
@@ -101,8 +111,11 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 
 | Method and path | Returns |
 | --- | --- |
-| `GET /health/` | `{"status":"ok"}`, used by the container health check |
+| `GET /health/` | `{"status":"ok"}`, used by the container health check (exempt from rate limiting) |
 | `GET /status/` | JSON per source: last refresh, errors, auth state, deep-scan page, queued jobs, next refresh in seconds |
+| `GET /sites/` | Web UI to add/remove custom sites (`_sites.json`) and generate `null-store-ps4` source JSON |
+| `GET /sites/nullstore.json` | Downloads the ready-to-use `null-store-ps4` JSON (`?base=...&source=...`) |
+| `POST /sites/save/`, `POST /sites/delete/` | Saves or deletes a custom site and reloads `SITES` without restarting |
 | `GET /auth/` | Cookie settings page (HTML) |
 | `POST /auth/` | Saves `cf_clearance` and `bb_session`, tests the connection, updates `.env` and the running worker |
 
@@ -208,6 +221,7 @@ Everything persistent is in the `null-store-bridge-data` volume, mounted at `/da
 | `torrents/` | Cached `.torrent` files |
 | `tr_*.txt` | Translation cache |
 | `patterns.json`, `aliases.json` | Parser overrides |
+| `_sites.json` | Custom sites added via `/sites/` |
 | `_cookies.json` | Cookies saved by `/auth/` |
 
 Back up the volume before upgrades:
