@@ -50,7 +50,5 @@ services:
 volumes:
   lt-local:
     name: null-store-source_lt-local
-    external: true
   bridge-data:
     name: null-store-bridge-data
-    external: true

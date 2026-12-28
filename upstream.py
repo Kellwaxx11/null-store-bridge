@@ -28,6 +28,7 @@ class UpstreamFetcher:
         self.semaphore = threading.Semaphore(max(1, int(max_concurrent)))
         self.states = {}
         self.states_lock = threading.Lock()
+        self._cookie_cache = (None, None, {})
 
     def _state(self, site):
         key = site.get("id") or site.get("base") or site.get("label", "site")
@@ -86,13 +87,9 @@ class UpstreamFetcher:
             state.session.post, login_url, data=payload, headers=request_headers, timeout=15
         )
         success_cookie = login.get("success_cookie", "")
-        configured_success_cookie = any(
-            name == success_cookie and os.environ.get(env_name)
-            for name, env_name in (site.get("cookies") or {}).items()
-        )
         has_session = not success_cookie or any(
             cookie.name == success_cookie for cookie in state.session.cookies.jar
-        ) or configured_success_cookie
+        )
         if response.status_code == 200 and has_session:
             state.valid_until = time.time() + max(60, int(login.get("session_seconds", 1800)))
             LOG.info("account login succeeded for %s", urlparse(site["base"]).netloc)
@@ -106,12 +103,18 @@ class UpstreamFetcher:
         persisted = {}
         cookie_path = os.environ.get("COOKIE_SYNC_FILE", "/data/covers/_cookies.json")
         try:
-            with open(cookie_path, encoding="utf-8") as handle:
-                value = json.load(handle)
-            if isinstance(value, dict) and isinstance(value.get("cookies"), dict):
-                persisted = value["cookies"]
+            mtime = os.path.getmtime(cookie_path)
+            cached_path, cached_mtime, cached_cookies = self._cookie_cache
+            if cookie_path == cached_path and mtime == cached_mtime:
+                persisted = cached_cookies
+            else:
+                with open(cookie_path, encoding="utf-8") as handle:
+                    value = json.load(handle)
+                if isinstance(value, dict) and isinstance(value.get("cookies"), dict):
+                    persisted = value["cookies"]
+                self._cookie_cache = (cookie_path, mtime, persisted)
         except (OSError, ValueError):
-            pass
+            self._cookie_cache = (None, None, {})
         values = []
         for cookie_name, env_name in (site.get("cookies") or {}).items():
             value = persisted.get(cookie_name) or os.environ.get(env_name)

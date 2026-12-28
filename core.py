@@ -13,9 +13,22 @@ import re
 
 LOG = logging.getLogger("null_store.bridge")
 
+class _BoundedDict(dict):
+    def __init__(self, max_size=512):
+        super().__init__()
+        self._max_size = max_size
+
+    def __setitem__(self, key, value):
+        if key in self:
+            super().__delitem__(key)
+        elif len(self) >= self._max_size:
+            super().__delitem__(next(iter(self)))
+        super().__setitem__(key, value)
+
+
 UPSTREAM = UpstreamFetcher(int(os.environ.get("UPSTREAM_CONCURRENCY", "2")))
 store = BridgeStore(COVER_DIR)
-cache = {}
+cache = _BoundedDict(512)
 TOPIC_PAGES = OrderedDict()
 TOPIC_LOCK = threading.Lock()
 
