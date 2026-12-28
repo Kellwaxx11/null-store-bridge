@@ -33,7 +33,7 @@ from core import (
 from topics import (
     LABELS,
     meta_desc,
-    warm_translation,
+    translated_topic_waiting,
     topic_info,
     tr_known,
     translated_topic,
@@ -714,14 +714,26 @@ def group_page(name, gid):
     return page_html("".join(body), g["name"])
 
 
+def meta_desc_with_original(desc, name, iid, info):
+    """Description for NULL_store with the full original torrent name appended."""
+    indexed = load_index(name).get(iid)
+    raw = indexed[0] if isinstance(indexed, list) and indexed else ""
+    raw = raw or (info.get("title") or "")
+    sep = os.environ.get("DESC_FOOTER_SEPARATOR", "  |  ").replace("\\n", "\n")
+    footer = f"{sep}Original torrent name: {raw}" if raw else ""
+    cap = min(2900, int(os.environ.get("DESC_MAX_CHARS", "2900")))
+    return meta_desc(desc, limit=cap - len(footer.encode("utf-8"))) + footer
+
+
 @app.route(f"{PREFIX}/<name>/t/<iid>/")
 def item(name, iid):
     site = site_or_404(name)
     if not ID_OK.fullmatch(iid):
         abort(404)
     info = topic_info(name, site, iid)
-    translated_desc, translated_fields, translated = translated_topic(info, name, iid, site, only_cached=True)
-    warm_translation(info, name, iid, site)
+    translated_desc, translated_fields, translated = translated_topic_waiting(
+        info, name, iid, site
+    )
     title = info.get("title") or f"Topic {iid}"
     parts = ['<div class="detail">']
     fields = info.get("fields") or []
@@ -734,7 +746,7 @@ def item(name, iid):
         )
     if translated_desc:
         parts.append(
-            f'<meta name="nullstore-description" content="{escape(meta_desc(translated_desc), quote=True)}">'
+            f'<meta name="nullstore-description" content="{escape(meta_desc_with_original(translated_desc, name, iid, info), quote=True)}">'
         )
     if site.get("cover"):
         parts.append(

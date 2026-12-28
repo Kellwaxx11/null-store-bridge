@@ -301,3 +301,23 @@ def translated_topic(info, name, iid, site=None, only_cached=False):
         LOG.warning("translate %s/%s failed: %s", name, iid, exc)
     return desc, translated_fields, translated
 
+
+def translated_topic_waiting(info, name, iid, site=None):
+    """Cached translation if present; otherwise translate now, waiting a few seconds at most."""
+    import os
+    import threading
+
+    wait = float(os.environ.get("TRANSLATE_WAIT_SECONDS", "6"))
+    cached = translated_topic(info, name, iid, site, only_cached=True)
+    if wait <= 0 or not os.environ.get("TRANSLATE_URL"):
+        warm_translation(info, name, iid, site)
+        return cached
+    box = {}
+
+    def run():
+        box["value"] = translated_topic(info, name, iid, site)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(wait)
+    return box.get("value") or cached
