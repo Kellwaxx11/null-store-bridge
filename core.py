@@ -69,7 +69,41 @@ def get_meta(name, iid):
     return store.get_meta(name, iid)
 PREFIX = ""
 CONFIG_PATH = os.environ.get("SITES_FILE", "sites.json")
-with open(CONFIG_PATH, encoding="utf-8") as f:
-    SITES = json.load(f)
+CUSTOM_SITES_PATH = os.environ.get("CUSTOM_SITES_FILE", os.path.join(COVER_DIR, "_sites.json"))
 ID_OK = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def load_base_sites():
+    with open(CONFIG_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
+
+def load_custom_sites():
+    try:
+        with open(CUSTOM_SITES_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_custom_sites(data):
+    os.makedirs(os.path.dirname(CUSTOM_SITES_PATH) or ".", exist_ok=True)
+    tmp = CUSTOM_SITES_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CUSTOM_SITES_PATH)
+
+
+def reload_sites():
+    merged = load_base_sites()
+    merged.update(load_custom_sites())
+    SITES.clear()
+    SITES.update(merged)
+    return SITES
+
+
+SITES = {}
+reload_sites()
 

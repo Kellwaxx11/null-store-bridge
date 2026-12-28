@@ -858,3 +858,7 @@ register_home(app)
 from unify import register_unify  # noqa: E402
 
 register_unify(app)
+
+from sites_admin import register_sites_admin  # noqa: E402
+
+register_sites_admin(app)
