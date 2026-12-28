@@ -1,6 +1,6 @@
 services:
   null-store-bridge:
-    build: .
+    image: ghcr.io/kellwaxx11/null-store-bridge:latest
     container_name: null-store-bridge
     restart: unless-stopped
     env_file: .env
