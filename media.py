@@ -95,9 +95,14 @@ def cached_magnet(name, site, iid, fetch_missing=True):
         if data is None:
             if not fetch_missing:
                 return None
-            if time.time() - MAGNET_MISS.get((name, iid), 0) < 600:
+            now = time.time()
+            if now - MAGNET_MISS.get((name, iid), 0) < 600:
                 return None
-            MAGNET_MISS[(name, iid)] = time.time()
+            if len(MAGNET_MISS) > 512:
+                expired = [k for k, ts in MAGNET_MISS.items() if now - ts >= 600]
+                for k in expired:
+                    MAGNET_MISS.pop(k, None)
+            MAGNET_MISS[(name, iid)] = now
             url = site["download_url"].format(base=site["base"], id=iid)
             ref = (site.get("referer_url") or "").format(base=site["base"], id=iid) or None
             data = fetch(site, url, ref).content

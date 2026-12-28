@@ -99,14 +99,18 @@ def meta_desc(text, limit=2900):
         text = text.rstrip() + "…"
     return text
 TR_WARM = set()
+TR_WARM_LOCK = threading.Lock()
 
 
 def warm_translation(info, name, iid, site):
     key = (name, iid)
     text = (info.get("desc", "") or "") + " ".join(str(v) for _, v in (info.get("fields") or []))
-    if key in TR_WARM or not CYR.search(text):
+    if not CYR.search(text):
         return
-    TR_WARM.add(key)
+    with TR_WARM_LOCK:
+        if key in TR_WARM:
+            return
+        TR_WARM.add(key)
 
     def run():
         try:
@@ -114,7 +118,8 @@ def warm_translation(info, name, iid, site):
         except Exception:
             pass
         finally:
-            TR_WARM.discard(key)
+            with TR_WARM_LOCK:
+                TR_WARM.discard(key)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -304,18 +309,24 @@ def translated_topic(info, name, iid, site=None, only_cached=False):
 
 def translated_topic_waiting(info, name, iid, site=None):
     """Cached translation if present; otherwise translate now, waiting a few seconds at most."""
-    import os
-    import threading
-
     wait = float(os.environ.get("TRANSLATE_WAIT_SECONDS", "6"))
     cached = translated_topic(info, name, iid, site, only_cached=True)
     if wait <= 0 or not os.environ.get("TRANSLATE_URL"):
         warm_translation(info, name, iid, site)
         return cached
+    key = (name, iid)
+    with TR_WARM_LOCK:
+        if key in TR_WARM:
+            return cached
+        TR_WARM.add(key)
     box = {}
 
     def run():
-        box["value"] = translated_topic(info, name, iid, site)
+        try:
+            box["value"] = translated_topic(info, name, iid, site)
+        finally:
+            with TR_WARM_LOCK:
+                TR_WARM.discard(key)
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()

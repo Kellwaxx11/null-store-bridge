@@ -83,6 +83,7 @@ class BridgeStore:
                         """INSERT OR IGNORE INTO topic_meta
                            (site,iid,fields_json,cusa_json,description,topic_title,updated_at)
                            VALUES(?,?,?,?,?,?,?)""",
+                        # updated_at=0 forces the refresh worker to re-enrich migrated records.
                         (name, str(iid), json.dumps(value.get("fields", {}), ensure_ascii=False),
                          json.dumps(value.get("cusa", []), ensure_ascii=False),
                          str(value.get("description", "")), str(value.get("topic_title", "")), 0),

@@ -81,6 +81,7 @@ LIST_PER_IP_MIN = int(os.environ.get("LIST_PER_IP_MIN", "60"))
 IMG_PER_IP_MIN = int(os.environ.get("IMG_PER_IP_MIN", "300"))
 DL_PER_IP_HOUR = int(os.environ.get("DL_PER_IP_HOUR", "20"))
 DL_GLOBAL_HOUR = int(os.environ.get("DL_GLOBAL_HOUR", "60"))
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
 
 MIME_BY_EXT = {
     "jpg": "image/jpeg",
@@ -88,16 +89,6 @@ MIME_BY_EXT = {
     "webp": "image/webp",
     "gif": "image/gif",
 }
-
-
-
-
-
-
-
-
-
-
 
 
 apply_patterns()
@@ -111,17 +102,15 @@ lock = threading.Lock()
 TOKEN_OK = re.compile(r"[\w .,+|/\-]{1,24}", re.U)
 
 
-
-
-
-
-
-
 def allowed(key, limit, window):
     if limit <= 0:
         return True, 0
     now = time.time()
     with lock:
+        if len(hits) > 1024:
+            stale = [k for k, v in hits.items() if not v or v[-1] <= now - 3600]
+            for k in stale:
+                hits.pop(k, None)
         dq = hits[key]
         while dq and dq[0] <= now - window:
             dq.popleft()
@@ -132,15 +121,18 @@ def allowed(key, limit, window):
 
 
 def client_ip():
-    fwd = request.headers.get("X-Forwarded-For", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    if TRUST_PROXY:
+        fwd = request.headers.get("X-Forwarded-For", "")
+        if fwd:
+            return fwd.split(",")[0].strip()
     return request.remote_addr or "unknown"
 
 
 @app.before_request
 def rate_limit():
     if not request.path.startswith(PREFIX + "/"):
+        return None
+    if request.path.rstrip("/") == f"{PREFIX}/health":
         return None
     ip = client_ip()
     if "/dl/" in request.path:
@@ -167,20 +159,6 @@ def rate_limit():
 TORRENT_RE = re.compile("^" + re.escape(PREFIX) + r"/([^/]+)/dl/([A-Za-z0-9_-]+)\.torrent$")
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @app.before_request
 def torrent_cache_read():
     m = TORRENT_RE.match(request.path)
@@ -202,103 +180,10 @@ def torrent_cache_write(resp):
     return resp
 
 
-
-
-
-
-
-
 def site_or_404(name):
     if name not in SITES:
         abort(404)
     return SITES[name]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @app.route("/games/")
@@ -312,13 +197,14 @@ def all_games(page=1):
     entries = []
     seen = set()
     for name, site in sources:
-        # Refresh the first page through the normal cache-aware path, then add
-        # older indexed results collected by the background scraper.
-        try:
-            listing(name, site, 1)
-        except HTTPException:
-            pass
         index = load_index(name)
+        if not index:
+            # Refresh the first page when the local index is empty.
+            try:
+                listing(name, site, 1)
+                index = load_index(name)
+            except HTTPException:
+                pass
         meta = load_meta(name)
         for iid, value in index.items():
             if not isinstance(value, list) or not value or not value[0]:
@@ -361,8 +247,6 @@ def all_games(page=1):
         f'{pager_html}<div class="grid">{"".join(cards)}</div>{pager_html}'
     )
     return page_html(body, "All scraped games")
-
-
 
 
 @app.route(f"{PREFIX}/<name>/games/")
@@ -958,14 +842,14 @@ def refresh_status():
         })
     return jsonify({"status": "ok", "sources": rows})
 
-@app.route(f"{PREFIX}/<name>/refresh-now", methods=["POST"])
+@app.route(f"{PREFIX}/<name>/refresh-now/", methods=["POST"])
 def refresh_now(name):
     site_or_404(name)
     state = store.get_state(name)
     if time.time() - float(state.get("manual_refresh", 0)) < 3600:
         abort(429)
     store.update_state(name, latest_at=0, manual_refresh=time.time())
-    return redirect(request.referrer or f"{PREFIX}/{name}/games", code=303)
+    return redirect(request.referrer or f"{PREFIX}/{name}/games/", code=303)
 
 from home import register_home  # noqa: E402
 
@@ -974,3 +858,7 @@ register_home(app)
 from unify import register_unify  # noqa: E402
 
 register_unify(app)
+
+from sites_admin import register_sites_admin  # noqa: E402
+
+register_sites_admin(app)
