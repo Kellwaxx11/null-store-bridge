@@ -308,6 +308,53 @@ def test_magnet_endpoint_reads_guest_topic_link(monkeypatch, tmp_path):
     assert response.get_json()["magnet"] == magnet_uri
 
 
+def test_game_page_links_magnet_directly_for_magnet_only_source(monkeypatch, tmp_path):
+    import app
+    import core
+    import media
+    from storage import BridgeStore
+
+    patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
+    monkeypatch.setattr(media, "TORRENT_DIR", str(tmp_path / "torrents"))
+    monkeypatch.setattr(media, "MAGNET_CACHE", {})
+    magnet_uri = f"magnet:?xt=urn:btih:{INFO_HASH.hex()}&tr=udp://tracker.example/announce"
+    patch_everywhere(
+        monkeypatch,
+        "topic_info",
+        lambda _name, _site, _iid: {
+            "title": "Example Game", "fields": [], "desc": "", "magnet": magnet_uri,
+        },
+    )
+    client = app.app.test_client()
+    response = client.get(f"{core.PREFIX}/rt/t/6671437/")
+    assert response.status_code == 200
+    # NULL_store parses this anchor directly; & is HTML-escaped as &amp;.
+    assert b'href="magnet:?xt=urn:btih:' + INFO_HASH.hex().encode() in response.data
+    assert b"Download magnet" in response.data
+    assert f"{core.PREFIX}/rt/dl/6671437.torrent".encode() not in response.data
+
+
+def test_game_page_falls_back_to_dl_torrent_when_magnet_unknown(monkeypatch, tmp_path):
+    import app
+    import core
+    import media
+    from storage import BridgeStore
+
+    patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
+    monkeypatch.setattr(media, "TORRENT_DIR", str(tmp_path / "torrents"))
+    monkeypatch.setattr(media, "MAGNET_CACHE", {})
+    patch_everywhere(
+        monkeypatch,
+        "topic_info",
+        lambda _name, _site, _iid: {"title": "Example Game", "fields": [], "desc": ""},
+    )
+    client = app.app.test_client()
+    response = client.get(f"{core.PREFIX}/rt/t/6671437/")
+    assert response.status_code == 200
+    assert f'href="{core.PREFIX}/rt/dl/6671437.torrent"'.encode() in response.data
+    assert b'href="magnet:' not in response.data
+
+
 def test_auth_page_is_gone_and_status_has_no_auth_fields(monkeypatch, tmp_path):
     import app
     import core

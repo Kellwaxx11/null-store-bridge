@@ -639,12 +639,21 @@ def item(name, iid):
     if release:
         release_chips = chips_for(release, indexed[1] if len(indexed) > 1 else "")
         parts.append(chips_html(release_chips))
-    parts.append(
-        f'<a class="download-button" href="{PREFIX}/{name}/dl/{iid}.torrent">'
-        "Download .torrent</a>"
-    )
     script = ""
     magnet = info.get("magnet") or cached_magnet(name, site, iid, fetch_missing=False)
+    if magnet and site.get("magnet_only"):
+        # Magnet-capable NULL_store builds parse this anchor directly and fetch
+        # the torrent details from peers themselves; older builds fall back to
+        # the /dl/ link below whenever the magnet is not known at render time.
+        parts.append(
+            f'<a class="download-button" href="{escape(magnet, quote=True)}">'
+            "Download magnet</a>"
+        )
+    else:
+        parts.append(
+            f'<a class="download-button" href="{PREFIX}/{name}/dl/{iid}.torrent">'
+            "Download .torrent</a>"
+        )
     if magnet:
         safe = escape(magnet, quote=True)
         parts.append(

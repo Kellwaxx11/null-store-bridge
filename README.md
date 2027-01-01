@@ -153,10 +153,10 @@ Add a custom source on the PS4 with your mini-PC's LAN IP as the base, for examp
 RuTracker only allows `.torrent` downloads for logged-in users, but topic pages show magnet links to guests. The built-in `rt` source therefore uses `"magnet_only": true` and needs **no RuTracker account and no cookies**:
 
 - Listing, topic and cover pages are fetched anonymously.
-- On a game page, the download button points at `/rt/dl/<id>.torrent` as before, because NULL_store needs a real `.torrent` file (it does not accept raw `magnet:` links).
-- On the first download request the bridge takes the topic's magnet link, finds peers through its trackers and the BitTorrent DHT, fetches just the torrent metadata (BEP 9, no game data), verifies `SHA1(info)` against the magnet infohash, wraps it in a valid `.torrent`, caches it for `TORRENT_CACHE_DAYS`, and serves it.
+- When a game's magnet link is known, the game page's download button links it directly (`<a class="download-button" href="magnet:…">`). Magnet-capable NULL_store builds parse that anchor and fetch the torrent details from peers themselves (BEP 9, v1 hashes), exactly like built-in magnet sources.
+- If the magnet is not known when the page is rendered, the button falls back to `/rt/dl/<id>.torrent`. The bridge then takes the topic magnet link, finds peers through its trackers and the BitTorrent DHT, fetches just the torrent metadata (no game data), verifies `SHA1(info)` against the magnet infohash, wraps it in a valid `.torrent`, caches it for `TORRENT_CACHE_DAYS`, and serves it — which also keeps older NULL_store builds (without magnet support) working through that fallback.
 
-The first `.torrent` request for a game may take a few seconds while peers are found; later requests are instant from cache. If a swarm has no reachable peers, that request returns `502` and succeeds later once peers appear. You can raise the budget with `MAGNET_RESOLVE_TIMEOUT`.
+The first server-built `.torrent` request for a game may take a few seconds while peers are found; later requests are instant from cache. If a swarm has no reachable peers, that request returns `502` and succeeds later once peers appear. You can raise the budget with `MAGNET_RESOLVE_TIMEOUT`.
 
 ## Refresh worker
 
@@ -183,7 +183,7 @@ Add an object to `sites.json` with a unique key and `id`, `label`, `base`, listi
 | `listing_url` | Listing page URL; placeholders `{base}`, `{page}`, `{offset}` |
 | `per_page`, `merge_pages` | Items per upstream page; upstream pages merged into one served page |
 | `item`, `title`, `id_regex`, `size`, `require_size` | CSS selectors for each row, its title link, topic id pattern and size; skip rows without a size when `require_size` is true |
-| `magnet_only` | `true` to take the magnet link from the topic page and resolve it into a `.torrent` (see above) instead of downloading one |
+| `magnet_only` | `true` to use the magnet link from the topic page (see above): linked directly on game pages and resolved into a `.torrent` server-side as fallback, instead of downloading one |
 | `download_url`, `referer_url`, `torrent_magic` | For non-magnet sources: torrent URL template, referer to send, and the first byte(s) a real torrent starts with |
 | `cover` | `topic_url`, CSS `selector` and `attrs` to read the image address from |
 | `topic` | `url`, `title`, `magnet` selectors and optional `post_body` selector for the description area |
