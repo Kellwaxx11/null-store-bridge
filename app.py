@@ -10,10 +10,6 @@ from urllib.parse import (
 )
 from flask import Flask, Response, abort, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException
-from cookie_store import load_cookie_file, save_cookies
-from upstream import (
-    UpstreamError,
-)
 from config import COVER_DIR
 from titles import (
     apply_patterns,
@@ -24,7 +20,7 @@ from titles import (
     version_key,
 )
 from core import (
-    UPSTREAM,
+    LOG,
     store,
     fetch,
     load_index,
@@ -49,6 +45,7 @@ from media import (
     torrent_cached,
     torrent_store,
     cached_magnet,
+    resolve_torrent,
     cover_base,
     cover_file,
     age,
@@ -67,7 +64,6 @@ from views import (
     CHECK_SCRIPT,
     MAGNET_SCRIPT,
     page_html,
-    games_url,
     chips_for,
     chips_html,
     clean_card,
@@ -715,12 +711,23 @@ def download(name, iid):
     site = site_or_404(name)
     if not ID_OK.fullmatch(iid):
         abort(404)
+    if site.get("magnet_only"):
+        try:
+            data = resolve_torrent(name, site, iid)
+        except Exception as exc:
+            LOG.warning("magnet resolve failed for %s/%s: %s", name, iid, exc)
+            abort(502, "could not build .torrent from magnet link")
+        return Response(
+            data,
+            mimetype="application/x-bittorrent",
+            headers={"Content-Disposition": f'attachment; filename="{iid}.torrent"'},
+        )
     url = site["download_url"].format(base=site["base"], id=iid)
     referer = site.get("referer_url", "").format(base=site["base"], id=iid) or None
     r = fetch(site, url, referer)
     magic = site.get("torrent_magic", "d").encode()
     if not r.content.startswith(magic):
-        abort(502, "not a torrent: session cookie expired?")
+        abort(502, "upstream did not return a torrent file")
     return Response(
         r.content,
         mimetype="application/x-bittorrent",
@@ -756,67 +763,6 @@ def health():
     return jsonify({"status": "ok"})
 
 
-@app.route(f"{PREFIX}/auth/", methods=["GET", "POST"])
-def auth_settings():
-    site = SITES.get("rt")
-    if not site or not site.get("cookies"):
-        abort(404)
-    message = ""
-    message_kind = ""
-    if request.method == "POST":
-        try:
-            cookie_values = {
-                "cf_clearance": request.form.get("cf_clearance", "").strip(),
-                "bb_session": request.form.get("bb_session", "").strip(),
-            }
-            cookie_file = os.environ.get("COOKIE_SYNC_FILE", os.path.join(COVER_DIR, "_cookies.json"))
-            saved_at = save_cookies(cookie_values, cookie_file, os.environ.get("COOKIE_ENV_PATH", ""))
-            UPSTREAM.reset_sessions()
-            listing_url = site["listing_url"].format(base=site["base"], page=1, offset=0)
-            UPSTREAM.fetch(site, listing_url)
-            store.update_state(
-                "rt", auth_ok=True, auth_checked_at=saved_at,
-                latest_error="", last_job_error="",
-            )
-            message = "Cookies saved. RuTracker connection verified."
-            message_kind = "ok"
-        except (ValueError, UpstreamError, OSError) as exc:
-            store.update_state("rt", auth_ok=False, last_job_error=str(exc)[:500])
-            message = str(exc) if isinstance(exc, ValueError) else "Cookies were saved, but RuTracker still returned an error. Check that both values are current."
-            message_kind = "error"
-
-    state = store.get_state("rt")
-    persisted = load_cookie_file(os.environ.get("COOKIE_SYNC_FILE", os.path.join(COVER_DIR, "_cookies.json")))
-    configured = bool(persisted.get("cookies") or all(
-        os.environ.get(env_name) for env_name in site.get("cookies", {}).values()
-    ))
-    if not message:
-        if state.get("auth_ok") is True:
-            message, message_kind = "RuTracker connection verified.", "ok"
-        elif state.get("auth_ok") is False:
-            message, message_kind = "The last RuTracker check failed. Update both cookies below.", "error"
-        elif configured:
-            message = "Cookies are configured. Connection has not been checked recently."
-            message_kind = "info"
-        else:
-            message = "Cookies have not been added yet."
-            message_kind = "info"
-    status_class = "ok" if message_kind == "ok" else "error" if message_kind == "error" else "info"
-    body = (
-        '<main class="auth-card"><h1>RuTracker cookies</h1>'
-        '<p>Copy <code>cf_clearance</code> and <code>bb_session</code> from your browser’s site-cookie storage, then paste them here. '
-        'The bridge checks the source after saving and updates its local .env file.</p>'
-        f'<p class="auth-status {status_class}">{escape(message)}</p>'
-        f'<form method="post" action="{PREFIX}/auth/">'
-        '<label>cf_clearance<input type="password" name="cf_clearance" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>'
-        '<label>bb_session<input type="password" name="bb_session" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>'
-        '<button type="submit">Save cookies and test connection</button></form>'
-        '<p class="auth-help">Cookie values are not shown again or written to application logs. On Android, open this page over your trusted home network. '
-        'Do not share the values or submit them to a public website.</p></main>'
-    )
-    return page_html(body, "RuTracker cookies")
-
-
 @app.route(f"{PREFIX}/status/")
 def refresh_status():
     now = time.time()
@@ -833,8 +779,6 @@ def refresh_status():
             "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and config.get("enabled", True),
             "last_success": state.get("latest_success"),
             "last_error": error,
-            "auth_required": bool(state.get("auth_ok") is False),
-            "auth_checked_at": state.get("auth_checked_at"),
             "latest_count": state.get("latest_count", 0),
             "deep_page": state.get("deep_page", 2),
             "pending_jobs": store.job_count(name),

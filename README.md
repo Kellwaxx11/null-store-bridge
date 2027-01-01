@@ -1,6 +1,6 @@
 # NULL_store Bridge
 
-A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null-store-ps4) on the PS4. Each upstream catalogue is described in `sites.json`. The bridge scrapes and caches listings, metadata, descriptions, covers and torrent files, then serves them through one stable HTTP API that NULL_store (or any browser) can use.
+A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null-store-ps4) on the PS4. Each upstream catalogue is described in `sites.json`. The bridge scrapes and caches listings, metadata, descriptions and covers anonymously. For RuTracker it uses the magnet links published on guest-visible topic pages (no account or cookies), resolves each magnet into a real `.torrent` file via tracker/DHT metadata exchange, caches it, and serves everything through one stable HTTP API that NULL_store (or any browser) can use.
 
 - Fast: pages are served from a local SQLite catalogue, never from a live upstream request.
 - Polite: a separate worker refreshes the catalogue slowly in the background.
@@ -28,12 +28,12 @@ The web app and the worker share one SQLite database and one data volume (`null-
 | `titles.py` | Title parsing, parser patterns, release grouping |
 | `topics.py` | Topic pages, post parsing, metadata storage, translation |
 | `catalog.py` | Listing scrape, live search, saved-index paging, grouping cache |
-| `media.py` | Covers, torrent cache, magnet links |
+| `media.py` | Covers, torrent cache, topic magnet links |
+| `magnet.py` | Magnet parsing and magnet-to-`.torrent` resolution (trackers, DHT, BEP 9 metadata) |
 | `views.py` | HTML shell, CSS, card builders |
 | `sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
 | `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
-| `upstream.py` | HTTP client with form login, cookies and browser impersonation |
-| `cookie_store.py` | Saves cookies from the `/auth/` page without logging them |
+| `upstream.py` | Anonymous upstream HTTP client with browser impersonation |
 | `refresh_worker.py` | The background worker |
 
 ## Quick start
@@ -44,7 +44,7 @@ The web app and the worker share one SQLite database and one data volume (`null-
    cp .env.example .env
    ```
 
-2. Set either `RT_USERNAME` and `RT_PASSWORD`, or the two cookies, or paste the cookies later at `/auth/`.
+2. Nothing to set for RuTracker access: no account login or cookies are required. Just copy `.env.example` if you want to change catalogue, cache or rate-limit defaults.
 3. Start everything (pulls the prebuilt image from GHCR — no build required):
 
    ```sh
@@ -75,9 +75,7 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `RT_USERNAME`, `RT_PASSWORD` | empty | RuTracker account login |
-| `RT_CF_CLEARANCE`, `RT_BB_SESSION` | empty | Cookie fallback; updated automatically by `/auth/` |
-| `RT_UA` | empty | User-Agent for upstream requests (match your browser) |
+| `MAGNET_RESOLVE_TIMEOUT` | `15` | Seconds allowed to resolve one magnet link into a `.torrent` file |
 | `CATALOG_ONLY` | `1` | Serve browsing from the saved catalogue only |
 | `LIVE_SEARCH` | `0` | Search upstream from the games page search box and add new results |
 | `LIVE_MIN_INTERVAL` | `6` | Seconds between live upstream searches |
@@ -99,9 +97,9 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `LOG_LEVEL` | `INFO` | Log verbosity |
 | `TRUST_PROXY` | `0` | Set to `1` only when behind a reverse proxy to trust `X-Forwarded-For` |
 | `GUNICORN_CMD_ARGS` | unset | Extra gunicorn flags, for example `--access-logfile -` |
-| `SITES_FILE`, `COVER_DIR`, `COOKIE_SYNC_FILE`, `COOKIE_ENV_PATH` | see `.env.example` | Paths; Compose sets them to match its volumes |
+| `SITES_FILE`, `COVER_DIR` | see `.env.example` | Paths; Compose sets them to match its volumes |
 
-`.env` is mounted read-write into the web container so the `/auth/` page can update the two cookie lines. Keep `.env` out of version control.
+Keep `.env` out of version control. Older setups that still contain `RT_USERNAME`, `RT_PASSWORD`, `RT_CF_CLEARANCE` or `RT_BB_SESSION` can simply delete those lines; they are no longer read.
 
 ## Endpoints
 
@@ -112,12 +110,10 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | Method and path | Returns |
 | --- | --- |
 | `GET /health/` | `{"status":"ok"}`, used by the container health check (exempt from rate limiting) |
-| `GET /status/` | JSON per source: last refresh, errors, auth state, deep-scan page, queued jobs, next refresh in seconds |
+| `GET /status/` | JSON per source: last refresh, errors, deep-scan page, queued jobs, next refresh in seconds |
 | `GET /sites/` | Web UI to add/remove custom sites (`_sites.json`) and generate `null-store-ps4` source JSON |
 | `GET /sites/nullstore.json` | Downloads the ready-to-use `null-store-ps4` JSON (`?base=...&source=...`) |
 | `POST /sites/save/`, `POST /sites/delete/` | Saves or deletes a custom site and reloads `SITES` without restarting |
-| `GET /auth/` | Cookie settings page (HTML) |
-| `POST /auth/` | Saves `cf_clearance` and `bb_session`, tests the connection, updates `.env` and the running worker |
 
 ### Catalogue and browsing
 
@@ -133,9 +129,9 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | Method and path | Returns |
 | --- | --- |
 | `GET /<source>/t/<id>/` | Game page: title, cover, fields, translated description, download button, magnet link. Includes `nullstore-field` and `nullstore-description` meta tags for the PS4 app |
-| `GET /<source>/t/<id>/magnet` | `{"magnet": "magnet:?xt=..."}` or `null`, built from the cached `.torrent` |
+| `GET /<source>/t/<id>/magnet` | `{"magnet": "magnet:?xt=..."}` or an empty string, read from the topic page |
 | `GET /<source>/t/<id>/tr` | `{"translated": bool, "desc": "...", "fields": {...}}` translated metadata (JSON) |
-| `GET /<source>/dl/<id>.torrent` | The `.torrent` file; cached after the first download. Uses the download rate limits |
+| `GET /<source>/dl/<id>.torrent` | The `.torrent` file. For magnet-only sources (RuTracker) it is built from the topic magnet link and cached after the first download, so the first request for a game can take a few seconds. Uses the download rate limits |
 | `GET /<source>/img/<id>.jpg` | Cover image (queued for download if missing; `404` if the game has none). Cached for 7 days by clients |
 
 ### Parser tools
@@ -152,14 +148,15 @@ Rate limits apply per client IP: `/dl/` paths use `DL_PER_IP_HOUR` and `DL_GLOBA
 
 Add a custom source on the PS4 with your mini-PC's LAN IP as the base, for example `http://192.168.0.199:8099`. Use the IP, not a `.local` name, because the PS4 does not resolve mDNS names reliably. The listing is `/rt/games/` and further pages are `/rt/games/page/{page}/`. HTTP is supported by the patched fork on its `dev` branch. Game pages and covers are fetched from the same base.
 
-## Authentication
+## No login needed (magnet links)
 
-Choose one:
+RuTracker only allows `.torrent` downloads for logged-in users, but topic pages show magnet links to guests. The built-in `rt` source therefore uses `"magnet_only": true` and needs **no RuTracker account and no cookies**:
 
-- **Account login:** set `RT_USERNAME` and `RT_PASSWORD`. The bridge logs in with a form post and keeps the session.
-- **Cookies:** open `/auth/` on a desktop or Android browser, copy `cf_clearance` and `bb_session` from the browser's cookie storage, and paste them in. The page tests the connection, updates `.env`, and updates the running bridge and worker without a restart.
+- Listing, topic and cover pages are fetched anonymously.
+- On a game page, the download button points at `/rt/dl/<id>.torrent` as before, because NULL_store needs a real `.torrent` file (it does not accept raw `magnet:` links).
+- On the first download request the bridge takes the topic's magnet link, finds peers through its trackers and the BitTorrent DHT, fetches just the torrent metadata (BEP 9, no game data), verifies `SHA1(info)` against the magnet infohash, wraps it in a valid `.torrent`, caches it for `TORRENT_CACHE_DAYS`, and serves it.
 
-Cookies are used as a fallback when a login session fails. Some sites still need a valid anti-bot clearance cookie even after a successful login. Browser pages show a warning when a source check fails authentication; the PS4 source window shows the same warning. The form is served over plain HTTP, so use it only on a trusted home network.
+The first `.torrent` request for a game may take a few seconds while peers are found; later requests are instant from cache. If a swarm has no reachable peers, that request returns `502` and succeeds later once peers appear. You can raise the budget with `MAGNET_RESOLVE_TIMEOUT`.
 
 ## Refresh worker
 
@@ -186,18 +183,17 @@ Add an object to `sites.json` with a unique key and `id`, `label`, `base`, listi
 | `listing_url` | Listing page URL; placeholders `{base}`, `{page}`, `{offset}` |
 | `per_page`, `merge_pages` | Items per upstream page; upstream pages merged into one served page |
 | `item`, `title`, `id_regex`, `size`, `require_size` | CSS selectors for each row, its title link, topic id pattern and size; skip rows without a size when `require_size` is true |
-| `download_url`, `referer_url`, `torrent_magic` | Torrent URL template, referer to send, and the first byte(s) a real torrent starts with |
+| `magnet_only` | `true` to take the magnet link from the topic page and resolve it into a `.torrent` (see above) instead of downloading one |
+| `download_url`, `referer_url`, `torrent_magic` | For non-magnet sources: torrent URL template, referer to send, and the first byte(s) a real torrent starts with |
 | `cover` | `topic_url`, CSS `selector` and `attrs` to read the image address from |
 | `topic` | `url`, `title`, `magnet` selectors and optional `post_body` selector for the description area |
 | `labels` | Per-site map of field labels to canonical names |
 | `translation` | `source` and `target` language codes (default `ru` to `en`) |
 | `search` | Live search: `url` (`{q}`, `{offset}`), row selectors, `per_page`, `pages` |
-| `login` | `url`, `username_env`, `password_env`, form `fields`; optional `encoding`, `success_cookie`, `session_seconds` |
-| `cookies` | Map of cookie names to the environment variables that hold them |
 | `user_agent_env`, `impersonate`, `accept_language` | Request identity settings |
 | `auto_fetch` | Worker settings (table above) |
 
-Selectors and labels are per site, so markup differences need no site-specific code. Put credentials only in `.env`.
+Selectors and labels are per site, so markup differences need no site-specific code. Sources are fetched anonymously; there is no login or cookie support.
 
 ## Parser patterns and grouping
 
@@ -222,7 +218,6 @@ Everything persistent is in the `null-store-bridge-data` volume, mounted at `/da
 | `tr_*.txt` | Translation cache |
 | `patterns.json`, `aliases.json` | Parser overrides |
 | `_sites.json` | Custom sites added via `/sites/` |
-| `_cookies.json` | Cookies saved by `/auth/` |
 
 Back up the volume before upgrades:
 
@@ -236,8 +231,8 @@ docker run --rm -v null-store-bridge-data:/data -v "$PWD":/backup alpine tar czf
 | --- | --- |
 | Page returns `308` | Missing trailing slash. Use `/rt/games/` |
 | PS4 shows no games but a browser works | Use the LAN IP in the source, not a `.local` name; check the port is reachable |
-| `502 upstream returned 403` | Cloudflare or expired cookies. Refresh the cookies at `/auth/` and make sure `RT_UA` matches that browser |
-| Warning banner about authentication | The last upstream check failed; update cookies at `/auth/` |
+| `502 upstream returned 403` | The upstream site is challenging the request (for example Cloudflare). Wait and retry; check `/status/` for the recorded error |
+| `502` on `/dl/<id>.torrent` for a magnet-only source | No peer serving torrent metadata was found within `MAGNET_RESOLVE_TIMEOUT`. Try again later, or raise the timeout in `.env` |
 | Game page has no description | Topic not fetched yet. The worker queues it on first view; force one with a refresh job or wait for the next poll |
 | Descriptions still Russian | Check `TRANSLATE_URL` and that the `libretranslate` container is running; translations appear after the first background pass |
 | `429 Too many requests` | A rate limit was hit; raise it in `.env` or set it to `0` on a private LAN |
@@ -252,4 +247,4 @@ python -m pytest -q
 
 ## Security notes
 
-The bridge has no login of its own. Run it on a trusted LAN and do not forward port `8099` to the internet. `/auth/` accepts cookie changes from anyone who can reach it, and the cookie file and `.env` hold secrets in plain text. If you ever expose it, put it behind a reverse proxy with authentication first.
+The bridge has no login of its own and stores no upstream credentials. Run it on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.

@@ -35,10 +35,7 @@ TOPIC_LOCK = threading.Lock()
 
 def fetch(site, url, referer=None):
     try:
-        r = UPSTREAM.fetch(site, url, referer)
-        if site.get("cookies"):
-            store.update_state(site.get("id") or "rt", auth_ok=True)
-        return r
+        return UPSTREAM.fetch(site, url, referer)
     except UpstreamError as exc:
         abort(502, str(exc))
 

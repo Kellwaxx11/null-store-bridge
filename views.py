@@ -4,9 +4,7 @@ import re
 from html import escape
 from flask import Response
 from titles import lang_label
-from core import store
 from core import PREFIX
-from core import SITES
 from nav import site_nav_html
 
 CSS = """
@@ -126,41 +124,14 @@ fetch('magnet/').then(function(r){ return r.json(); }).then(function(d){
 
 def page_html(body, title="Catalogue", script=""):
     tail = f"<script>{script}</script>" if script else ""
-    warning = auth_warning_html()
     return Response(
         "<!doctype html><html><head><meta charset=utf-8>"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><style>{CSS}"
-        "nav.auth-nav{max-width:1180px;margin:12px auto;text-align:right;font-size:14px}"
-        "nav.auth-nav a,.auth-warning a{color:#8ed8ac}"
-        ".auth-warning{max-width:1180px;margin:12px auto;padding:12px 16px;border:1px solid #9a6b26;"
-        "border-radius:8px;background:#382b17;color:#ffe1a0}"
-        ".auth-card{max-width:720px;margin:6vh auto;padding:clamp(20px,5vw,42px);background:#171a18;"
-        "border:1px solid #383e3a;border-radius:16px;color:#e9ecea}"
-        ".auth-card h1{margin-top:0}.auth-card label{display:block;margin:18px 0;color:#c7cfca}"
-        ".auth-card input{box-sizing:border-box;width:100%;margin-top:8px;padding:14px;border:1px solid #59615b;"
-        "border-radius:8px;background:#0d100e;color:#fff;font-size:16px}"
-        ".auth-card button{padding:14px 20px;border:0;border-radius:8px;background:#2c7;color:#072414;"
-        "font-size:16px;font-weight:700;cursor:pointer}.auth-status{padding:12px;border-radius:8px}"
-        ".auth-status.ok{background:#193627;color:#a8e8bd}.auth-status.error{background:#482322;color:#ffc1b8}"
-        ".auth-status.info{background:#252b28;color:#c7cfca}.auth-help{font-size:13px;color:#aab3ad;line-height:1.55}"
-        "@media(max-width:760px){.auth-warning,nav.auth-nav{margin:10px 14px}.auth-card{margin:14px;border-radius:12px}}"
         "</style></head>"
-        f"<body>{site_nav_html()}{warning}{body}{tail}</body></html>",
+        f"<body>{site_nav_html()}{body}{tail}</body></html>",
         mimetype="text/html",
     )
-
-
-def auth_warning_html():
-    attention = [
-        site.get("label", name)
-        for name, site in SITES.items()
-        if site.get("cookies") and store.get_state(name).get("auth_ok") is False
-    ]
-    if not attention:
-        return ""
-    return ('<aside class="auth-warning"><b>Source authentication needs attention:</b> '
-            f'{escape(", ".join(attention))}. <a href="{PREFIX}/auth/">Update cookies</a></aside>')
 
 
 def games_url(name, page):

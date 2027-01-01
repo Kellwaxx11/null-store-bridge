@@ -65,14 +65,13 @@ def fetch_listing(name, site, page, config, state_key, timestamp_key):
         schedule_items(name, site, items, config)
         core.store.update_state(
             name,
-            **{timestamp_key: time.time(), f"{state_key}_error": "", f"{state_key}_count": len(items), "auth_ok": True},
+            **{timestamp_key: time.time(), f"{state_key}_error": "", f"{state_key}_count": len(items)},
         )
         return items, ""
     except Exception as exc:
         message = str(exc)[:500]
         core.store.update_state(name, **{
             timestamp_key: time.time(), f"{state_key}_error": message,
-            "auth_ok": False if "returned 403" in message else core.store.get_state(name).get("auth_ok"),
         })
         LOG.warning("listing refresh failed for %s page %s: %s", name, page, message)
         return [], message
@@ -124,7 +123,7 @@ def run_job(job):
         else:
             raise ValueError(f"unknown refresh kind: {job['kind']}")
         core.store.finish_job(job)
-        core.store.update_state(name, last_job_at=time.time(), last_job_error="", auth_ok=True)
+        core.store.update_state(name, last_job_at=time.time(), last_job_error="")
     except Exception as exc:
         core.store.finish_job(job, str(exc))
         core.store.update_state(

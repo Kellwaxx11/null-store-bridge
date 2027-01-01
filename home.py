@@ -20,13 +20,6 @@ def _ago(ts):
     return f"{secs // 86400} days ago"
 
 
-def _auth_text(site, state):
-    if not site.get("cookies"):
-        return "no login needed"
-    ok = state.get("auth_ok")
-    return "OK" if ok is True else ("needs attention" if ok is False else "not checked yet")
-
-
 def _list(items):
     rows = "".join(
         f'<li style="margin:4px 0"><a href="{escape(href, quote=True)}"><code>{escape(href)}</code></a>'
@@ -53,7 +46,6 @@ def register_home(app):
                 f'<p class="info">{len(load_index(name))} games saved. '
                 f'Newest page refreshed {_ago(state.get("latest_at"))}. '
                 f'Archive scan is at page {int(state.get("deep_page", 2))}. '
-                f'Login: {_auth_text(site, state)}. '
                 f'<form method="post" action="{base}/refresh-now/" style="display:inline">'
                 f'<button type="submit">Refresh now</button></form></p>'
             )
@@ -68,7 +60,6 @@ def register_home(app):
             (f"{PREFIX}/games/?source=rt", "combined page limited to one source (smaller pages)"),
             (f"{PREFIX}/status/", "refresh status as JSON"),
             (f"{PREFIX}/health/", "health check"),
-            (f"{PREFIX}/auth/", "RuTracker cookie settings"),
         ]))
         body.append("</main>")
         return page_html("".join(body), "NULL_store Bridge")

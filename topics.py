@@ -150,6 +150,11 @@ def ensure_meta(name, site, iid, flush=True, force=False):
     topic_title = title_node.get_text(" ", strip=True) if title_node else ""
     fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"), site.get("labels"))
     save_meta(name, iid, fields, flush=flush, desc=desc, topic_title=topic_title)
+    magnet_node = soup.select_one(cfg.get("magnet", 'a[href^="magnet:"]'))
+    if magnet_node and (magnet_node.get("href") or "").startswith("magnet:"):
+        import media
+
+        media.remember_magnet(name, iid, magnet_node["href"])
     return (get_meta(name, iid) or {})
 
 
@@ -223,6 +228,9 @@ def topic_info(name, site, iid, refresh=False):
         m = soup.select_one(cfg.get("magnet", 'a[href^="magnet:"]'))
         if m and m.get("href", "").startswith("magnet:"):
             info["magnet"] = m["href"]
+            import media
+
+            media.remember_magnet(name, iid, m["href"])
         fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"), site.get("labels"))
         info["fields"] = fields
         info["desc"] = desc

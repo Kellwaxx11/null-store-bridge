@@ -3,23 +3,7 @@
     "id": "rt",
     "label": "RuTracker",
     "base": "https://rutracker.org/forum",
-    "cookies": {
-      "cf_clearance": "RT_CF_CLEARANCE",
-      "bb_session": "RT_BB_SESSION"
-    },
-    "login": {
-      "url": "{base}/login.php",
-      "username_env": "RT_USERNAME",
-      "password_env": "RT_PASSWORD",
-      "encoding": "windows-1251",
-      "success_cookie": "bb_session",
-      "fields": {
-        "login_username": "{username}",
-        "login_password": "{password}",
-        "login": "Вход"
-      }
-    },
-    "user_agent_env": "RT_UA",
+    "magnet_only": true,
     "listing_url": "{base}/viewforum.php?f=973&start={offset}",
     "per_page": 50,
     "merge_pages": 4,
@@ -37,9 +21,6 @@
     "id_regex": "t=(\\d+)",
     "size": "a.f-dl, .tor-size",
     "require_size": true,
-    "download_url": "{base}/dl.php?t={id}",
-    "referer_url": "{base}/viewtopic.php?t={id}",
-    "torrent_magic": "d",
     "cover": {
       "topic_url": "{base}/viewtopic.php?t={id}",
       "selector": "var.postImg",

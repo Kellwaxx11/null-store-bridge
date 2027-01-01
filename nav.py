@@ -43,7 +43,5 @@ def site_nav_html():
         _link(f"{PREFIX}/sites/", "Sites", path.startswith(f"{PREFIX}/sites")),
         _link(f"{PREFIX}/status/", "Status", path.startswith(f"{PREFIX}/status")),
     ]
-    if any(site.get("cookies") for site in SITES.values()):
-        right.append(_link(f"{PREFIX}/auth/", "Cookies", path.startswith(f"{PREFIX}/auth")))
     parts.append('<span class="tb-right">' + "".join(right) + "</span>")
     return STYLE + '<nav class="topbar">' + "".join(parts) + "</nav>"

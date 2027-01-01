@@ -171,8 +171,8 @@ def listing(name, site, page, force=False, cache_fallback=True):
                     items.append(it)
     except HTTPException as exc:
         index = load_index(name)
-        if exc.code == 502 and "returned 403" in str(exc.description):
-            store.update_state(name, auth_ok=False, latest_error=str(exc.description)[:500])
+        if exc.code == 502:
+            store.update_state(name, latest_error=str(exc.description)[:500])
         if not cache_fallback or exc.code != 502 or not index:
             raise
         cached = [
@@ -190,7 +190,7 @@ def listing(name, site, page, force=False, cache_fallback=True):
         return items
     cache[key] = (time.time(), items)
     update_index(name, items)
-    store.update_state(name, auth_ok=True, latest_error="", auth_checked_at=time.time())
+    store.update_state(name, latest_error="")
     return items
 
 

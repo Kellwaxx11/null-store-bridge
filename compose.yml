@@ -6,13 +6,10 @@ services:
     env_file: .env
     environment:
       - TRANSLATE_URL=http://libretranslate:5000
-      - COOKIE_ENV_PATH=/run/bridge/.env
-      - COOKIE_SYNC_FILE=/data/covers/_cookies.json
     ports:
       - "8099:8099"
     volumes:
       - bridge-data:/data/covers
-      - ./.env:/run/bridge/.env:rw
     healthcheck:
       test:
         - CMD
@@ -30,8 +27,6 @@ services:
     restart: unless-stopped
     command: ["python", "refresh_worker.py"]
     env_file: .env
-    environment:
-      - COOKIE_SYNC_FILE=/data/covers/_cookies.json
     volumes:
       - bridge-data:/data/covers
     depends_on:

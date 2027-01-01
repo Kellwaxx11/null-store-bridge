@@ -3,11 +3,13 @@
 import glob
 import hashlib
 import os
+import threading
 import time
 from urllib.parse import quote
 from urllib.parse import urljoin
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup
+import magnet as magnet_lib
 from upstream import UpstreamError
 from config import COVER_DIR
 from core import UPSTREAM
@@ -36,6 +38,11 @@ IMG_HEADERS = {
 TORRENT_DIR = os.path.join(COVER_DIR, "torrents")
 TORRENT_CACHE_SECONDS = float(os.environ.get("TORRENT_CACHE_DAYS", "30")) * 86400
 MAGNET_MISS = {}
+MAGNET_TTL = 3600
+MAGNET_CACHE = {}
+MAGNET_CACHE_LOCK = threading.Lock()
+RESOLVE_LOCKS = {}
+RESOLVE_LOCKS_GUARD = threading.Lock()
 
 
 def torrent_path(name, iid):
@@ -89,9 +96,91 @@ def torrent_info_bytes(data):
     return None
 
 
+def topic_magnet(site, iid, refresh=False):
+    """Read the guest-visible magnet link from a topic page."""
+    cfg = site.get("topic") or {}
+    if not cfg:
+        return ""
+    url = cfg["url"].format(base=site["base"], id=iid)
+    soup = BeautifulSoup(topic_page(site, url, refresh=refresh), "html.parser")
+    selectors = [cfg.get("magnet") or 'a[href^="magnet:"]', 'a[href^="magnet:"]']
+    for selector in dict.fromkeys(selectors):
+        try:
+            node = soup.select_one(selector)
+        except Exception:
+            continue
+        if node:
+            href = (node.get("href") or "").strip()
+            if href.startswith("magnet:"):
+                return href
+    return ""
+
+
+def _cached_topic_magnet(name, site, iid, fetch_missing=True):
+    key = (name, iid)
+    now = time.time()
+    with MAGNET_CACHE_LOCK:
+        hit = MAGNET_CACHE.get(key)
+        if hit and now - hit[0] < MAGNET_TTL:
+            if hit[1] or not fetch_missing:
+                return hit[1]
+        if len(MAGNET_CACHE) > 1024:
+            for old_key, (ts, _uri) in list(MAGNET_CACHE.items()):
+                if now - ts >= MAGNET_TTL:
+                    MAGNET_CACHE.pop(old_key, None)
+    if not fetch_missing:
+        return ""
+    try:
+        uri = topic_magnet(site, iid)
+    except Exception:
+        uri = ""
+    if uri:  # never negative-cache: a transient upstream failure must not stick
+        with MAGNET_CACHE_LOCK:
+            MAGNET_CACHE[key] = (time.time(), uri)
+    return uri
+
+
+def remember_magnet(name, iid, uri):
+    """Seed the topic-magnet cache from a page that was already parsed."""
+    if uri and uri.startswith("magnet:"):
+        with MAGNET_CACHE_LOCK:
+            MAGNET_CACHE[(name, iid)] = (time.time(), uri)
+
+
+def _resolve_key_lock(key):
+    with RESOLVE_LOCKS_GUARD:
+        lock = RESOLVE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            RESOLVE_LOCKS[key] = lock
+        return lock
+
+
+def resolve_torrent(name, site, iid):
+    """Build a real .torrent from the topic's magnet link, cached on disk."""
+    data = torrent_cached(name, iid)
+    if data is not None:
+        return data
+    with _resolve_key_lock((name, iid)):
+        data = torrent_cached(name, iid)
+        if data is not None:
+            return data
+        uri = _cached_topic_magnet(name, site, iid)
+        if not uri:
+            raise RuntimeError("no magnet link found on topic page")
+        timeout = float(site.get("magnet_timeout") or os.environ.get("MAGNET_RESOLVE_TIMEOUT", "15"))
+        data = magnet_lib.resolve_magnet(uri, timeout=timeout)
+        if not data.startswith(b"d"):
+            raise RuntimeError("magnet resolved to invalid torrent metadata")
+        torrent_store(name, iid, data)
+        return data
+
+
 def cached_magnet(name, site, iid, fetch_missing=True):
     try:
         data = torrent_cached(name, iid)
+        if data is None and (site.get("magnet_only") or (site.get("topic") or {}).get("magnet")):
+            return _cached_topic_magnet(name, site, iid, fetch_missing=fetch_missing) or None
         if data is None:
             if not fetch_missing:
                 return None
