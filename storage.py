@@ -136,6 +136,25 @@ class BridgeStore:
                 ],
             )
 
+    def delete_entries(self, site, iids):
+        """Delete index rows (plus metadata/jobs) for excluded topics.
+
+        Returns how many index rows were removed.
+        """
+        ids = [str(i) for i in iids]
+        if not ids:
+            return 0
+        deleted = 0
+        with self.connect() as db:
+            for iid in ids:
+                cur = db.execute(
+                    "DELETE FROM index_entries WHERE site=? AND iid=?", (site, iid)
+                )
+                deleted += max(0, cur.rowcount)
+                db.execute("DELETE FROM topic_meta WHERE site=? AND iid=?", (site, iid))
+                db.execute("DELETE FROM refresh_jobs WHERE site=? AND iid=?", (site, iid))
+        return deleted
+
     def load_meta(self, site):
         with self.connect() as db:
             rows = db.execute("SELECT * FROM topic_meta WHERE site=?", (site,)).fetchall()

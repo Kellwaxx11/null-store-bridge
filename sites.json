@@ -22,6 +22,8 @@
       "workers": 1
     },
     "item": "tr.hl-tr",
+    "topics_section": "Темы",
+    "exclude_icons": ["folder_sticky", "folder_announce", "folder_lock"],
     "title": "a.torTopic, a.topictitle, a.tt-text",
     "id_regex": "t=(\\d+)",
     "size": "a.f-dl, .tor-size",

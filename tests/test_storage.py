@@ -41,6 +41,24 @@ def test_index_activity_stamps_listing_order_and_bumps_on_resight(tmp_path):
     assert list(index) == ["100", "200"]
 
 
+def test_delete_entries_removes_index_meta_and_jobs_for_site_only(tmp_path):
+    store = BridgeStore(str(tmp_path))
+    for site in ("example", "other"):
+        store.update_index(site, [("222", "Pinned Tool", "1 GB"), ("333", "Game", "1 GB")])
+        store.save_meta(site, "222", {}, [], "", "")
+        store.enqueue(site, "222", "topic")
+
+    assert store.delete_entries("example", ["222"]) == 1
+    assert store.delete_entries("example", ["222"]) == 0
+
+    assert list(store.load_index("example")) == ["333"]
+    assert store.load_meta("example") == {}
+    assert store.job_exists("example", "222", "topic") is False
+    # Other sites are untouched.
+    assert set(store.load_index("other")) == {"222", "333"}
+    assert store.job_exists("other", "222", "topic") is True
+
+
 def test_metadata_saves_merge_fields_without_losing_description(tmp_path):
     first = BridgeStore(str(tmp_path))
     second = BridgeStore(str(tmp_path))

@@ -188,6 +188,7 @@ Add an object to `sites.json` with a unique key and `id`, `label`, `base`, listi
 | `listing_url` | Listing page URL; placeholders `{base}`, `{page}`, `{offset}` |
 | `per_page`, `merge_pages` | Items per upstream page; upstream pages merged into one served page |
 | `item`, `title`, `id_regex`, `size`, `require_size` | CSS selectors for each row, its title link, topic id pattern and size; skip rows without a size when `require_size` is true |
+| `topics_section`, `exclude_icons` | Forum listings only (RuTracker `viewforum`): keep only rows at/after the section row with this exact text (e.g. `Темы`), and always skip rows whose icon `src` contains a listed token (`folder_sticky`, `folder_announce`, `folder_lock`) — rules/announcements/pinned topics above the topics section, including pinned rows that carry a torrent size. Excluded ids are purged from the saved index on the next refresh |
 | `magnet_only` | `true` to use the magnet link from the topic page (see above): linked directly on game pages and resolved into a `.torrent` server-side as fallback, instead of downloading one |
 | `download_url`, `referer_url`, `torrent_magic` | For non-magnet sources: torrent URL template, referer to send, and the first byte(s) a real torrent starts with |
 | `cover` | `topic_url`, CSS `selector` and `attrs` to read the image address from |

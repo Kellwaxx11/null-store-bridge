@@ -41,7 +41,20 @@ def refresh_parser():
             LAST_UNKNOWN.clear()
 
 
-def parse_listing(site, upstream_page):
+def parse_listing_detailed(site, upstream_page):
+    """Parse one upstream listing page into (items, excluded_ids).
+
+    Forum listings (RuTracker viewforum) show rules, announcements and
+    pinned topics above the regular topics section, and some pinned rows
+    carry a torrent size, so ``require_size`` alone cannot keep them out
+    of a games catalogue. When the site configures ``topics_section``
+    (e.g. "Темы") and such a section row is present, only rows at or
+    after it are eligible (absent marker fails open to icon exclusion);
+    rows whose icon src contains any ``exclude_icons`` token (e.g.
+    folder_sticky/folder_announce/folder_lock) are always excluded.
+    Excluded topic ids are returned so callers can purge any that were
+    indexed by older versions.
+    """
     per_page = site.get("per_page", 0)
     offset = (upstream_page - 1) * per_page
     url = site["listing_url"].format(
@@ -49,23 +62,67 @@ def parse_listing(site, upstream_page):
     )
     soup = BeautifulSoup(fetch(site, url).text, "html.parser")
     id_re = re.compile(site["id_regex"])
-    items = []
-    for row in soup.select(site["item"]):
-        a = row.select_one(site["title"])
+    section = str(site.get("topics_section") or "").strip()
+    exclude_icons = [str(tok) for tok in (site.get("exclude_icons") or []) if tok]
+    items, excluded = [], []
+    row_ids = {id(row) for row in soup.select(site["item"])}
+    all_rows = soup.find_all("tr")
+    # Fail open when the section row is absent (markup/localisation
+    # change): fall back to icon exclusion only instead of excluding —
+    # and purging — every topic on the page.
+    has_section = bool(section) and any(
+        tr.get_text(" ", strip=True) == section for tr in all_rows
+    )
+    in_section = not has_section
+    for tr in all_rows:
+        if has_section and not in_section and tr.get_text(" ", strip=True) == section:
+            in_section = True
+            continue
+        if id(tr) not in row_ids:
+            continue
+        a = tr.select_one(site["title"])
         if not a:
             continue
         m = id_re.search(a.get("href", ""))
         if not m:
             continue
+        iid = m.group(1)
+        icon_excluded = any(
+            tok in (img.get("src") or "") for img in tr.find_all("img") for tok in exclude_icons
+        )
+        if icon_excluded or not in_section:
+            excluded.append(iid)
+            continue
         size = ""
         if site.get("size"):
-            size_el = row.select_one(site["size"])
+            size_el = tr.select_one(site["size"])
             if size_el:
                 size = size_el.get_text(" ", strip=True).replace("↓", "").strip()
             elif site.get("require_size"):
                 continue
-        items.append((m.group(1), a.get_text(" ", strip=True), size))
+        items.append((iid, a.get_text(" ", strip=True), size))
+    if section and not has_section:
+        LOG.warning(
+            "listing section %r not found for %s page %s; icon exclusion only",
+            section, site.get("id") or site.get("label"), upstream_page,
+        )
+    return items, excluded
+
+
+def parse_listing(site, upstream_page):
+    items, _excluded = parse_listing_detailed(site, upstream_page)
     return items
+
+
+def purge_excluded(name, excluded_ids, keep_ids=()):
+    """Remove previously indexed excluded rows (index, metadata, jobs)."""
+    keep = {str(i) for i in keep_ids}
+    ids = [i for i in dict.fromkeys(str(x) for x in excluded_ids) if i not in keep]
+    if ids:
+        deleted = store.delete_entries(name, ids)
+        if deleted:
+            LOG.info("purged %d excluded listing entr%s for %s: %s",
+                     deleted, "y" if deleted == 1 else "ies", name, ", ".join(ids[:20]))
 
 
 def search_page(site, q, offset):
@@ -177,10 +234,11 @@ def listing(name, site, page, force=False, cache_fallback=True):
         return hit[1]
     merge = max(1, int(site.get("merge_pages", 1)))
     first = (page - 1) * merge + 1
-    items, seen = [], set()
+    items, seen, excluded = [], set(), []
     try:
         for up in range(first, first + merge):
-            got = parse_listing(site, up)
+            got, skip = parse_listing_detailed(site, up)
+            excluded.extend(skip)
             if not got:
                 break
             for it in got:
@@ -208,6 +266,7 @@ def listing(name, site, page, force=False, cache_fallback=True):
         return items
     cache[key] = (time.time(), items)
     update_index(name, items)
+    purge_excluded(name, excluded, [iid for iid, _t, _s in items])
     store.update_state(name, latest_error="")
     return items
 
