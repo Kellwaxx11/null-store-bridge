@@ -2,7 +2,9 @@
 
 import glob
 import hashlib
+import html as html_lib
 import os
+import re
 import threading
 import time
 from urllib.parse import quote
@@ -12,6 +14,7 @@ from bs4 import BeautifulSoup
 import magnet as magnet_lib
 from upstream import UpstreamError
 from config import COVER_DIR
+from core import LOG
 from core import UPSTREAM
 from core import store
 from core import fetch
@@ -96,13 +99,24 @@ def torrent_info_bytes(data):
     return None
 
 
+MAGNET_RE = re.compile(r"magnet:\?[^\s\"'<>]+", re.I)
+
+
+def _magnet_value(value):
+    href = html_lib.unescape((value or "").strip())
+    if href[:8].lower() == "magnet:?":
+        return "magnet:?" + href[8:]
+    return ""
+
+
 def topic_magnet(site, iid, refresh=False):
     """Read the guest-visible magnet link from a topic page."""
     cfg = site.get("topic") or {}
     if not cfg:
         return ""
     url = cfg["url"].format(base=site["base"], id=iid)
-    soup = BeautifulSoup(topic_page(site, url, refresh=refresh), "html.parser")
+    raw = topic_page(site, url, refresh=refresh)
+    soup = BeautifulSoup(raw, "html.parser")
     selectors = [cfg.get("magnet") or 'a[href^="magnet:"]', 'a[href^="magnet:"]']
     for selector in dict.fromkeys(selectors):
         try:
@@ -110,9 +124,31 @@ def topic_magnet(site, iid, refresh=False):
         except Exception:
             continue
         if node:
-            href = (node.get("href") or "").strip()
-            if href.startswith("magnet:"):
+            href = _magnet_value(node.get("href"))
+            if href:
                 return href
+    # Markup drift: any element mentioning magnet in its class, magnet in any
+    # data attribute, and finally a plain regex over the unescaped source.
+    for node in soup.find_all(True):
+        classes = node.get("class") or []
+        if not any("magnet" in str(cls).lower() for cls in classes):
+            continue
+        for attr in ("href", "data-magnet", "data-href", "data-url", "onclick"):
+            href = _magnet_value(node.get(attr))
+            if href:
+                return href
+    match = MAGNET_RE.search(html_lib.unescape(raw))
+    if match:
+        candidate = _magnet_value(match.group(0))
+        try:
+            magnet_lib.parse_magnet(candidate)
+            return candidate
+        except magnet_lib.MagnetError:
+            pass
+    LOG.info(
+        "no magnet link found on topic page %s (page %d bytes, magnet-link class: %s)",
+        urlparse(url).netloc, len(raw), "magnet-link" in raw,
+    )
     return ""
 
 
@@ -132,7 +168,8 @@ def _cached_topic_magnet(name, site, iid, fetch_missing=True):
         return ""
     try:
         uri = topic_magnet(site, iid)
-    except Exception:
+    except Exception as exc:
+        LOG.warning("topic magnet fetch failed for %s/%s: %s", name, iid, exc)
         uri = ""
     if uri:  # never negative-cache: a transient upstream failure must not stick
         with MAGNET_CACHE_LOCK:

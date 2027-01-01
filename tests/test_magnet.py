@@ -355,6 +355,35 @@ def test_game_page_falls_back_to_dl_torrent_when_magnet_unknown(monkeypatch, tmp
     assert b'href="magnet:' not in response.data
 
 
+def test_topic_magnet_handles_uppercase_scheme_and_entities(monkeypatch):
+    import media
+
+    html = (
+        f"<html><body><a class='magnet-link' "
+        f"href='MAGNET:?xt=urn:btih:{INFO_HASH.hex()}&amp;tr=udp%3A%2F%2Ftracker.example%2Fannounce'>"
+        "Скачать по magnet-ссылке</a></body></html>"
+    )
+    monkeypatch.setattr(media, "topic_page", lambda _site, _url, refresh=False: html)
+    site = {"base": "https://example.invalid/forum", "topic": {"url": "{base}/viewtopic.php?t={id}"}}
+    assert media.topic_magnet(site, "42") == (
+        f"magnet:?xt=urn:btih:{INFO_HASH.hex()}&tr=udp%3A%2F%2Ftracker.example%2Fannounce"
+    )
+
+
+def test_topic_magnet_regex_fallback_without_anchor(monkeypatch):
+    import media
+
+    html = (
+        f'<html><body><div data-x="magnet:?xt=urn:btih:{INFO_HASH.hex()}'
+        '&amp;dn=Game"></div></body></html>'
+    )
+    monkeypatch.setattr(media, "topic_page", lambda _site, _url, refresh=False: html)
+    site = {"base": "https://example.invalid/forum", "topic": {"url": "{base}/viewtopic.php?t={id}"}}
+    assert media.topic_magnet(site, "42") == (
+        f"magnet:?xt=urn:btih:{INFO_HASH.hex()}&dn=Game"
+    )
+
+
 def test_auth_page_is_gone_and_status_has_no_auth_fields(monkeypatch, tmp_path):
     import app
     import core
