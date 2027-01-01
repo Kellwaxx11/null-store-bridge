@@ -76,6 +76,8 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `MAGNET_RESOLVE_TIMEOUT` | `15` | Seconds allowed to resolve one magnet link into a `.torrent` file |
+| `RT_CF_CLEARANCE`, `RT_UA` | empty | Optional Cloudflare clearance + matching browser User-Agent; only needed if logs show `upstream returned 403` |
+| `RT_IMPERSONATE` | empty | Optional curl_cffi browser impersonation target (debugging aid for 403s) |
 | `CATALOG_ONLY` | `1` | Serve browsing from the saved catalogue only |
 | `LIVE_SEARCH` | `0` | Search upstream from the games page search box and add new results |
 | `LIVE_MIN_INTERVAL` | `6` | Seconds between live upstream searches |
@@ -99,7 +101,7 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `GUNICORN_CMD_ARGS` | unset | Extra gunicorn flags, for example `--access-logfile -` |
 | `SITES_FILE`, `COVER_DIR` | see `.env.example` | Paths; Compose sets them to match its volumes |
 
-Keep `.env` out of version control. Older setups that still contain `RT_USERNAME`, `RT_PASSWORD`, `RT_CF_CLEARANCE` or `RT_BB_SESSION` can simply delete those lines; they are no longer read.
+Keep `.env` out of version control. `RT_USERNAME`/`RT_PASSWORD`/`RT_BB_SESSION` from older setups are no longer read and can be deleted. `RT_CF_CLEARANCE`/`RT_UA` are now optional anti-bot clearance only (see “No login needed” below).
 
 ## Endpoints
 
@@ -150,13 +152,15 @@ Add a custom source on the PS4 with your mini-PC's LAN IP as the base, for examp
 
 ## No login needed (magnet links)
 
-RuTracker only allows `.torrent` downloads for logged-in users, but topic pages show magnet links to guests. The built-in `rt` source therefore uses `"magnet_only": true` and needs **no RuTracker account and no cookies**:
+RuTracker only allows `.torrent` downloads for logged-in users, but topic pages show magnet links to guests. The built-in `rt` source therefore uses `"magnet_only": true` and needs **no RuTracker account** (no username/password, no session cookie):
 
 - Listing, topic and cover pages are fetched anonymously.
 - When a game's magnet link is known, the game page's download button links it directly (`<a class="download-button" href="magnet:…">`). Magnet-capable NULL_store builds parse that anchor and fetch the torrent details from peers themselves (BEP 9, v1 hashes), exactly like built-in magnet sources.
 - If the magnet is not known when the page is rendered, the button falls back to `/rt/dl/<id>.torrent`. The bridge then takes the topic magnet link, finds peers through its trackers and the BitTorrent DHT, fetches just the torrent metadata (no game data), verifies `SHA1(info)` against the magnet infohash, wraps it in a valid `.torrent`, caches it for `TORRENT_CACHE_DAYS`, and serves it — which also keeps older NULL_store builds (without magnet support) working through that fallback.
 
 The first server-built `.torrent` request for a game may take a few seconds while peers are found; later requests are instant from cache. If a swarm has no reachable peers, that request returns `502` and succeeds later once peers appear. You can raise the budget with `MAGNET_RESOLVE_TIMEOUT`.
+
+One exception: some networks get HTTP 403 from Cloudflare for anonymous requests (the log line is `topic magnet fetch failed … upstream returned 403`, and `/status/` shows the same `last_error`). That is anti-bot filtering, not authentication. If it happens, copy the `cf_clearance` cookie and the exact User-Agent from a real browser session on the same network into `RT_CF_CLEARANCE` / `RT_UA` in `.env` and recreate the containers. No account session (`bb_session`) is involved — the magnets remain the guest-visible ones.
 
 ## Refresh worker
 
@@ -231,7 +235,7 @@ docker run --rm -v null-store-bridge-data:/data -v "$PWD":/backup alpine tar czf
 | --- | --- |
 | Page returns `308` | Missing trailing slash. Use `/rt/games/` |
 | PS4 shows no games but a browser works | Use the LAN IP in the source, not a `.local` name; check the port is reachable |
-| `502 upstream returned 403` | The upstream site is challenging the request (for example Cloudflare). Wait and retry; check `/status/` for the recorded error |
+| `502 upstream returned 403` (also `{"magnet":""}`) | Cloudflare is challenging anonymous requests from this network. Optionally set `RT_CF_CLEARANCE` + `RT_UA` from a real browser (see “No login needed”), recreate the containers, and retry; check `/status/` for the recorded error |
 | `502` on `/dl/<id>.torrent` for a magnet-only source | No peer serving torrent metadata was found within `MAGNET_RESOLVE_TIMEOUT`. Try again later, or raise the timeout in `.env` |
 | Game page has no description | Topic not fetched yet. The worker queues it on first view; force one with a refresh job or wait for the next poll |
 | Descriptions still Russian | Check `TRANSLATE_URL` and that the `libretranslate` container is running; translations appear after the first background pass |

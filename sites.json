@@ -4,6 +4,11 @@
     "label": "RuTracker",
     "base": "https://rutracker.org/forum",
     "magnet_only": true,
+    "cookies": {
+      "cf_clearance": "RT_CF_CLEARANCE"
+    },
+    "user_agent_env": "RT_UA",
+    "impersonate_env": "RT_IMPERSONATE",
     "listing_url": "{base}/viewforum.php?f=973&start={offset}",
     "per_page": 50,
     "merge_pages": 4,

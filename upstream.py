@@ -1,7 +1,9 @@
 """Generic upstream HTTP client for configured catalog sites.
 
-All built-in sources are public and need no login or cookies; this client only
-applies polite concurrency limits and an optional per-site User-Agent override.
+Built-in sources are public and need no account login. The only credential a
+site may optionally configure is an anti-bot clearance cookie (for example
+Cloudflare's ``cf_clearance``) supplied through an environment variable, for
+networks where anonymous requests are challenged with HTTP 403.
 """
 
 import logging
@@ -33,6 +35,15 @@ class UpstreamFetcher:
             headers.update(extra)
         return headers
 
+    @staticmethod
+    def _cookie_header(site):
+        values = []
+        for cookie_name, env_name in (site.get("cookies") or {}).items():
+            value = os.environ.get(env_name) if env_name else ""
+            if value:
+                values.append(f"{cookie_name}={value}")
+        return "; ".join(values)
+
     def _request(self, call, *args, **kwargs):
         try:
             with self.semaphore:
@@ -42,8 +53,15 @@ class UpstreamFetcher:
 
     def fetch(self, site, url, referer=None, headers=None):
         request_headers = self._headers(site, referer, headers)
+        cookie = self._cookie_header(site)
+        if cookie:
+            request_headers["Cookie"] = cookie
+        impersonate = (
+            os.environ.get(site.get("impersonate_env") or "", "")
+            or site.get("impersonate", "chrome")
+        )
         response = self._request(
-            cr.get, url, headers=request_headers, impersonate=site.get("impersonate", "chrome"), timeout=15
+            cr.get, url, headers=request_headers, impersonate=impersonate, timeout=15
         )
         if response.status_code != 200:
             raise UpstreamError(f"upstream returned {response.status_code}")

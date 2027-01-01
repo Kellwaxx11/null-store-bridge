@@ -95,8 +95,11 @@ def test_rt_site_is_magnet_only_without_login_or_cookies():
         sites = json.load(handle)
     rt = sites["rt"]
     assert rt["magnet_only"] is True
-    assert "cookies" not in rt
+    # Only an optional Cloudflare clearance cookie; no account login/session.
+    assert rt["cookies"] == {"cf_clearance": "RT_CF_CLEARANCE"}
+    assert rt["user_agent_env"] == "RT_UA"
     assert "login" not in rt
+    assert "bb_session" not in json.dumps(rt)
     assert "download_url" not in rt
     assert rt["topic"]["magnet"]
 
@@ -120,6 +123,36 @@ def test_upstream_sends_no_cookie_header(monkeypatch):
     site = {"id": "rt", "base": "https://example.invalid", "magnet_only": True}
     upstream_mod.UpstreamFetcher().fetch(site, "https://example.invalid/topic")
     assert "Cookie" not in seen["headers"]
+
+
+def test_upstream_sends_optional_clearance_cookie_and_ua(monkeypatch):
+    seen = {}
+
+    class Response:
+        status_code = 200
+        content = b"ok"
+        text = "ok"
+
+    def fake_get(url, **kwargs):
+        seen["headers"] = kwargs.get("headers") or {}
+        seen["impersonate"] = kwargs.get("impersonate")
+        return Response()
+
+    monkeypatch.setattr(upstream_mod.cr, "get", fake_get)
+    monkeypatch.setenv("RT_CF_CLEARANCE", "clearance-value")
+    monkeypatch.setenv("RT_UA", "BrowserUA/1.0")
+    monkeypatch.setenv("RT_IMPERSONATE", "firefox153")
+    site = {
+        "id": "rt",
+        "base": "https://example.invalid",
+        "cookies": {"cf_clearance": "RT_CF_CLEARANCE"},
+        "user_agent_env": "RT_UA",
+        "impersonate_env": "RT_IMPERSONATE",
+    }
+    upstream_mod.UpstreamFetcher().fetch(site, "https://example.invalid/topic")
+    assert seen["headers"]["Cookie"] == "cf_clearance=clearance-value"
+    assert seen["headers"]["User-Agent"] == "BrowserUA/1.0"
+    assert seen["impersonate"] == "firefox153"
 
 
 def test_udp_tracker_announce_packet_shape():
