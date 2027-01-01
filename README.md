@@ -1,6 +1,6 @@
 # NULL_store Bridge
 
-A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null-store-ps4) on the PS4. Each upstream catalogue is described in `sites.json`. The bridge scrapes and caches listings, metadata, descriptions and covers anonymously. For RuTracker it uses the magnet links published on guest-visible topic pages (no account or cookies), resolves each magnet into a real `.torrent` file via tracker/DHT metadata exchange, caches it, and serves everything through one stable HTTP API that NULL_store (or any browser) can use.
+A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null-store-ps4) on the PS4. Each upstream catalogue is described in `sites.json`. The bridge scrapes and caches listings, metadata, descriptions and covers without any upstream account. For RuTracker it uses the magnet links published on guest-visible topic pages (no account login; only an optional Cloudflare clearance cookie on networks that challenge anonymous requests), links them directly on game pages, resolves them into real `.torrent` files via tracker/DHT metadata exchange as a fallback, caches them, and serves everything through one stable HTTP API that NULL_store (or any browser) can use.
 
 - Fast: pages are served from a local SQLite catalogue, never from a live upstream request.
 - Polite: a separate worker refreshes the catalogue slowly in the background.
@@ -33,7 +33,7 @@ The web app and the worker share one SQLite database and one data volume (`null-
 | `views.py` | HTML shell, CSS, card builders |
 | `sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
 | `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
-| `upstream.py` | Anonymous upstream HTTP client with browser impersonation |
+| `upstream.py` | Upstream HTTP client with browser impersonation and optional clearance cookie |
 | `refresh_worker.py` | The background worker |
 
 ## Quick start
@@ -44,7 +44,7 @@ The web app and the worker share one SQLite database and one data volume (`null-
    cp .env.example .env
    ```
 
-2. Nothing to set for RuTracker access: no account login or cookies are required. Just copy `.env.example` if you want to change catalogue, cache or rate-limit defaults.
+2. Nothing is required for RuTracker access: no account login. Just copy `.env.example` if you want to change catalogue, cache or rate-limit defaults. (Only if the log shows `upstream returned 403`, set the optional `RT_CF_CLEARANCE`/`RT_UA` clearance pair — see “No login needed” below.)
 3. Start everything (pulls the prebuilt image from GHCR — no build required):
 
    ```sh
@@ -154,7 +154,7 @@ Add a custom source on the PS4 with your mini-PC's LAN IP as the base, for examp
 
 RuTracker only allows `.torrent` downloads for logged-in users, but topic pages show magnet links to guests. The built-in `rt` source therefore uses `"magnet_only": true` and needs **no RuTracker account** (no username/password, no session cookie):
 
-- Listing, topic and cover pages are fetched anonymously.
+- Listing, topic and cover pages are fetched without an account (plus the optional clearance cookie when the network is challenged).
 - When a game's magnet link is known, the game page's download button links it directly (`<a class="download-button" href="magnet:…">`). Magnet-capable NULL_store builds parse that anchor and fetch the torrent details from peers themselves (BEP 9, v1 hashes), exactly like built-in magnet sources.
 - If the magnet is not known when the page is rendered, the button falls back to `/rt/dl/<id>.torrent`. The bridge then takes the topic magnet link, finds peers through its trackers and the BitTorrent DHT, fetches just the torrent metadata (no game data), verifies `SHA1(info)` against the magnet infohash, wraps it in a valid `.torrent`, caches it for `TORRENT_CACHE_DAYS`, and serves it — which also keeps older NULL_store builds (without magnet support) working through that fallback.
 
@@ -194,10 +194,11 @@ Add an object to `sites.json` with a unique key and `id`, `label`, `base`, listi
 | `labels` | Per-site map of field labels to canonical names |
 | `translation` | `source` and `target` language codes (default `ru` to `en`) |
 | `search` | Live search: `url` (`{q}`, `{offset}`), row selectors, `per_page`, `pages` |
-| `user_agent_env`, `impersonate`, `accept_language` | Request identity settings |
+| `cookies` | Optional map of cookie names to env vars holding anti-bot clearance values (e.g. `{"cf_clearance": "RT_CF_CLEARANCE"}`); no account session |
+| `user_agent_env`, `impersonate`, `impersonate_env`, `accept_language` | Request identity settings (`impersonate_env` names an env var overriding `impersonate`) |
 | `auto_fetch` | Worker settings (table above) |
 
-Selectors and labels are per site, so markup differences need no site-specific code. Sources are fetched anonymously; there is no login or cookie support.
+Selectors and labels are per site, so markup differences need no site-specific code. Sources need no account login; a site may optionally map an anti-bot clearance cookie (for example Cloudflare `cf_clearance`) to an environment variable via `cookies`, as `rt` does.
 
 ## Parser patterns and grouping
 
@@ -251,4 +252,4 @@ python -m pytest -q
 
 ## Security notes
 
-The bridge has no login of its own and stores no upstream credentials. Run it on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.
+The bridge has no login of its own and stores no upstream account credentials. If you set `RT_CF_CLEARANCE`, treat `.env` as a secret: anyone holding it can pass Cloudflare checks from your IP until it expires. Run the bridge on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.

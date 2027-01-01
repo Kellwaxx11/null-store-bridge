@@ -90,7 +90,7 @@ def test_build_torrent_wraps_verified_info():
     assert torrent.index(b"8:announce") < torrent.index(b"4:info")
 
 
-def test_rt_site_is_magnet_only_without_login_or_cookies():
+def test_rt_site_is_magnet_only_without_account_login():
     with open(os.path.join(os.path.dirname(__file__), "..", "sites.json"), encoding="utf-8") as handle:
         sites = json.load(handle)
     rt = sites["rt"]

@@ -1,4 +1,4 @@
-"""Resolve magnet links into real .torrent files without site login or cookies.
+"""Resolve magnet links into real .torrent files without any site account login.
 
 NULL_store needs a full BitTorrent v1 metainfo file (it does not speak magnet:
 URIs or BEP 9 itself). RuTracker publishes the infohash and trackers on public
