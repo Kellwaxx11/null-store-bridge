@@ -136,18 +136,36 @@ def live_search(name, site, q):
         return 0, f"{site.get('label', 'Source')} search failed: {exc}"
 
 
-def update_index(name, items):
-    store.update_index(name, items)
+def update_index(name, items, activity_at=None):
+    store.update_index(name, items, activity_at=activity_at)
+
+
+def activity_of(value):
+    """Last-activity timestamp stored as the third index element (0 = legacy)."""
+    if isinstance(value, (list, tuple)) and len(value) > 2:
+        try:
+            return float(value[2])
+        except (TypeError, ValueError):
+            return 0.0
+    return 0.0
+
+
+def _iid_num(iid):
+    return int(iid) if str(iid).isdigit() else 0
+
+
 CATALOG_ONLY = os.environ.get("CATALOG_ONLY", "1") != "0"
 
 
 def from_index(name, site, page):
     idx = load_index(name)
-    rows = [(i, v[0], v[1]) for i, v in idx.items()
+    rows = [(i, v[0], v[1], activity_of(v)) for i, v in idx.items()
             if isinstance(v, list) and len(v) >= 2 and v[0]]
-    rows.sort(key=lambda r: int(r[0]) if r[0].isdigit() else 0, reverse=True)
+    # Latest upstream activity first (bumped topics included); legacy rows
+    # with activity 0 fall back to topic-id order.
+    rows.sort(key=lambda r: (r[3], _iid_num(r[0])), reverse=True)
     size = max(1, int(site.get("per_page", 50))) * max(1, int(site.get("merge_pages", 1)))
-    return rows[(page - 1) * size: page * size]
+    return [(i, title, size) for i, title, size, _act in rows[(page - 1) * size: page * size]]
 
 
 def listing(name, site, page, force=False, cache_fallback=True):
@@ -176,14 +194,14 @@ def listing(name, site, page, force=False, cache_fallback=True):
         if not cache_fallback or exc.code != 502 or not index:
             raise
         cached = [
-            (iid, value[0], value[1])
+            (iid, value[0], value[1], activity_of(value))
             for iid, value in index.items()
             if isinstance(value, list) and len(value) >= 2 and value[0]
         ]
-        cached.sort(key=lambda item: int(item[0]) if item[0].isdigit() else 0, reverse=True)
+        cached.sort(key=lambda item: (item[3], _iid_num(item[0])), reverse=True)
         page_size = max(1, int(site.get("per_page", 50))) * merge
         start = (page - 1) * page_size
-        items = cached[start:start + page_size]
+        items = [(i, t, s) for i, t, s, _act in cached[start:start + page_size]]
         LOG.warning("upstream listing failed (%s); serving saved index page %s for %s",
                            exc.description, page, name)
         cache[key] = (time.time(), items)
@@ -198,12 +216,13 @@ def get_groups(name):
     idx = load_index(name)
     meta = load_meta(name)
     manual, mtime = alias_groups()
-    sig = (len(idx), len(meta), mtime, store.revision(name))
+    sig = (len(idx), len(meta), mtime, store.revision(name), store.activity_revision(name))
     with group_lock:
         hit = GROUP_CACHE.get(name)
         if hit and hit[0] == sig:
             return hit[1]
-        entries = {i: (v[0], v[1]) for i, v in idx.items()}
+        entries = {i: tuple(v[:3]) for i, v in idx.items()
+                   if isinstance(v, (list, tuple)) and v}
         result = build_groups(entries, meta, manual)
         GROUP_CACHE[name] = (sig, result)
         counts, _ex = unknown_tokens(result[1])

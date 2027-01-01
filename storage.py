@@ -36,6 +36,7 @@ class BridgeStore:
                 CREATE TABLE IF NOT EXISTS index_entries (
                     site TEXT NOT NULL, iid TEXT NOT NULL, title TEXT NOT NULL,
                     size TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL,
+                    activity_at REAL NOT NULL DEFAULT 0,
                     PRIMARY KEY(site, iid)
                 );
                 CREATE TABLE IF NOT EXISTS topic_meta (
@@ -61,6 +62,11 @@ class BridgeStore:
                 );
                 """
             )
+            columns = {row[1] for row in db.execute("PRAGMA table_info(index_entries)")}
+            if "activity_at" not in columns:
+                db.execute(
+                    "ALTER TABLE index_entries ADD COLUMN activity_at REAL NOT NULL DEFAULT 0"
+                )
 
     def migrate_json_once(self, sites, data_dir):
         """Import the old per-site JSON files once; SQLite is authoritative after this."""
@@ -102,19 +108,32 @@ class BridgeStore:
     def load_index(self, site):
         with self.connect() as db:
             rows = db.execute(
-                "SELECT iid,title,size FROM index_entries WHERE site=?", (site,)
+                "SELECT iid,title,size,activity_at FROM index_entries WHERE site=?"
+                " ORDER BY activity_at DESC, CAST(iid AS INTEGER) DESC",
+                (site,),
             ).fetchall()
-        return {row["iid"]: [row["title"], row["size"]] for row in rows}
+        return {
+            row["iid"]: [row["title"], row["size"], float(row["activity_at"] or 0)]
+            for row in rows
+        }
 
-    def update_index(self, site, items):
+    def update_index(self, site, items, activity_at=None):
         now = time.time()
+        base = now if activity_at is None else float(activity_at)
         with self.connect() as db:
             db.executemany(
-                """INSERT INTO index_entries(site,iid,title,size,updated_at) VALUES(?,?,?,?,?)
+                """INSERT INTO index_entries(site,iid,title,size,updated_at,activity_at)
+                   VALUES(?,?,?,?,?,?)
                    ON CONFLICT(site,iid) DO UPDATE SET title=excluded.title,
-                   size=excluded.size,updated_at=excluded.updated_at
-                   WHERE index_entries.title!=excluded.title OR index_entries.size!=excluded.size""",
-                [(site, str(iid), str(title), str(size or ""), now) for iid, title, size in items],
+                   size=excluded.size,
+                   updated_at=CASE WHEN index_entries.title!=excluded.title
+                                   OR index_entries.size!=excluded.size
+                                   THEN excluded.updated_at ELSE index_entries.updated_at END,
+                   activity_at=excluded.activity_at""",
+                [
+                    (site, str(iid), str(title), str(size or ""), now, base - pos * 0.001)
+                    for pos, (iid, title, size) in enumerate(items)
+                ],
             )
 
     def load_meta(self, site):
@@ -171,6 +190,13 @@ class BridgeStore:
                      UNION ALL SELECT updated_at FROM topic_meta WHERE site=?
                    )""",
                 (site, site),
+            ).fetchone()
+        return float(row[0] or 0)
+
+    def activity_revision(self, site):
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT MAX(activity_at) FROM index_entries WHERE site=?", (site,)
             ).fetchone()
         return float(row[0] or 0)
 

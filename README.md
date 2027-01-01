@@ -123,7 +123,7 @@ Keep `.env` out of version control. `RT_USERNAME`/`RT_PASSWORD`/`RT_BB_SESSION` 
 | Method and path | Returns |
 | --- | --- |
 | `GET /games/` and `/games/page/<n>/` | Combined catalogue of every source. Optional `?source=<key>` filters to one source. With only one source configured, it forwards to that source's page |
-| `GET /<source>/games/` | The one page for browsers and NULL_store. Bare, it lists games newest first, ungrouped (what NULL_store reads), with the search box on top. Query: `q` (search words), `view=grid\|list`, `group=0\|1` (group releases of one game; default `1` when searching), `page`. Paged form: `/<source>/games/page/<n>/` |
+| `GET /<source>/games/` | The one page for browsers and NULL_store. Bare, it lists games by latest upstream activity first (new releases and bumped topics, like the forum listing; legacy entries fall back to topic-id order), ungrouped (what NULL_store reads), with the search box on top. Query: `q` (search words), `view=grid\|list`, `group=0\|1` (group releases of one game; default `1` when searching), `page`. Paged form: `/<source>/games/page/<n>/` |
 | `GET /<source>/g/<group-id>/` | One game with all of its releases (editions, regions, versions) |
 | `POST /<source>/refresh-now/` | Asks the worker to re-fetch the newest page now (worker picks it up within one poll cycle). At most once per `REFRESH_NOW_COOLDOWN_SECONDS` (`429` + `Retry-After` otherwise; `0` disables the cooldown). Redirects back |
 

@@ -61,7 +61,11 @@ def fetch_listing(name, site, page, config, state_key, timestamp_key):
         # Worker pages are upstream pages. The UI can merge several upstream
         # pages per request, but the configured archive depth stays predictable.
         items = catalog.parse_listing(site, page)
-        catalog.update_index(name, items)
+        # Upstream pages are ordered by latest activity: offset deeper pages
+        # back so a later archive scan cannot outrank fresher listing pages.
+        catalog.update_index(
+            name, items, activity_at=time.time() - (int(page) - 1) * 21600
+        )
         schedule_items(name, site, items, config)
         core.store.update_state(
             name,

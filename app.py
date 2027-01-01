@@ -57,6 +57,7 @@ from catalog import (
     listing,
     get_groups,
     pick_cover_member,
+    activity_of,
 )
 from views import (
     COPY_SCRIPT,
@@ -213,12 +214,12 @@ def all_games(page=1):
                 continue
             seen.add(key)
             numeric_id = int(iid) if str(iid).isdigit() else 0
-            entries.append((numeric_id, name, str(iid), value[0], value[1] if len(value) > 1 else "", meta.get(str(iid), {})))
-    entries.sort(key=lambda row: (row[0], row[1]), reverse=True)
+            entries.append((numeric_id, name, str(iid), value[0], value[1] if len(value) > 1 else "", meta.get(str(iid), {}), activity_of(value)))
+    entries.sort(key=lambda row: (row[6], row[0], row[1]), reverse=True)
     start = (page - 1) * SEARCH_PER_PAGE
     chunk = entries[start:start + SEARCH_PER_PAGE]
     cards = []
-    for _, name, iid, title, size, source_meta in chunk:
+    for _, name, iid, title, size, source_meta, _act in chunk:
         site = SITES[name]
         parsed = parse_title(title)
         card = clean_card(name, iid, parsed, size, bool(site.get("cover")), source_meta=source_meta)
@@ -344,15 +345,15 @@ def games(name, page=1):
     else:
         if toks:
             found = [
-                (i, v[0], v[1])
+                (i, v[0], v[1], activity_of(v))
                 for i, v in idx.items()
-                if all(t in v[0].lower() for t in toks)
+                if isinstance(v, (list, tuple)) and v and all(t in v[0].lower() for t in toks)
             ]
             found.sort(
-                key=lambda x: int(x[0]) if x[0].isdigit() else 0, reverse=True
+                key=lambda x: (x[3], int(x[0]) if x[0].isdigit() else 0), reverse=True
             )
             start = (page - 1) * SEARCH_PER_PAGE
-            items = found[start:start + SEARCH_PER_PAGE]
+            items = [(i, t, s) for i, t, s, _act in found[start:start + SEARCH_PER_PAGE]]
             has_next = start + SEARCH_PER_PAGE < len(found)
             info = f"{len(found)} results for “{q}” · {len(idx)} posts indexed"
         else:

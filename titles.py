@@ -296,10 +296,20 @@ def build_groups(entries, meta, manual):
         if ra != rb:
             parent[rb] = ra
 
-    parsed, owner = {}, {}
-    for iid, (title, _size) in entries.items():
-        parsed[iid] = parse_title(title)
+    parsed, owner, activity = {}, {}, {}
+
+    def _activity(value):
+        if isinstance(value, (list, tuple)) and len(value) > 2:
+            try:
+                return float(value[2])
+            except (TypeError, ValueError):
+                return 0.0
+        return 0.0
+
+    for iid, value in entries.items():
+        parsed[iid] = parse_title(value[0])
         parent[iid] = iid
+        activity[iid] = _activity(value)
     for iid, p in parsed.items():
         keys = list(p["aliases"]) + [
             "cusa:" + c for c in meta.get(iid, {}).get("cusa", [])
@@ -325,6 +335,7 @@ def build_groups(entries, meta, manual):
             "id": members[0],
             "name": top,
             "members": members,
+            "activity": max((activity.get(i, 0.0) for i in members), default=0.0),
             "platforms": sorted(
                 {parsed[i]["platform"] for i in members if parsed[i]["platform"]}
             ),
@@ -332,7 +343,10 @@ def build_groups(entries, meta, manual):
         groups.append(g)
         for i in members:
             gmap[i] = g
-    groups.sort(key=lambda g: int(g["id"]) if g["id"].isdigit() else 0, reverse=True)
+    groups.sort(
+        key=lambda g: (g["activity"], int(g["id"]) if g["id"].isdigit() else 0),
+        reverse=True,
+    )
     return groups, parsed, gmap
 
 

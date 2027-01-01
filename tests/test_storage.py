@@ -16,11 +16,29 @@ def test_json_migration_preserves_existing_index_and_metadata(tmp_path):
 
     store.migrate_json_once({"example": {}}, str(tmp_path))
 
-    assert store.load_index("example") == {"42": ["Example Game", "1.25 GB"]}
+    assert store.load_index("example") == {"42": ["Example Game", "1.25 GB", 0.0]}
     meta = store.load_meta("example")["42"]
     assert meta["fields"] == {"Game version": "1.02"}
     assert meta["description"] == "Details"
     assert meta["_updated_at"] == 0
+
+
+def test_index_activity_stamps_listing_order_and_bumps_on_resight(tmp_path):
+    store = BridgeStore(str(tmp_path))
+    store.update_index(
+        "example",
+        [("200", "New Release", "1 GB"), ("100", "Old Bumped", "1 GB")],
+        activity_at=2000,
+    )
+    index = store.load_index("example")
+    assert index["200"][2] == 2000
+    assert index["100"][2] == 2000 - 0.001
+
+    # Re-sighting the old topic on the newest listing page bumps it above both.
+    store.update_index("example", [("100", "Old Bumped", "1 GB")], activity_at=3000)
+    index = store.load_index("example")
+    assert index["100"][2] == 3000
+    assert list(index) == ["100", "200"]
 
 
 def test_metadata_saves_merge_fields_without_losing_description(tmp_path):

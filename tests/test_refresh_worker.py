@@ -68,4 +68,31 @@ def test_catalog_refresh_uses_configured_upstream_page(monkeypatch, tmp_path):
 
     assert error == ""
     assert items == [("7", "Game", "1 GB")]
-    assert store.load_index("example") == {"7": ["Game", "1 GB"]}
+    entry = store.load_index("example")["7"]
+    assert entry[:2] == ["Game", "1 GB"]
+    # Archive page 7 is offset behind fresher listing pages.
+    assert 0 < entry[2] < refresh_worker.time.time() - 5 * 21600
+
+
+def test_from_index_orders_by_activity_then_topic_id(monkeypatch, tmp_path):
+    store = BridgeStore(str(tmp_path))
+    patch_everywhere(monkeypatch, "store", store)
+    catalog.update_index(
+        "example",
+        [("999", "Legacy High Id", "1 GB")],
+        activity_at=0,
+    )
+    catalog.update_index(
+        "example",
+        [("200", "New Release", "1 GB"), ("100", "Old Bumped", "1 GB")],
+        activity_at=2000,
+    )
+    catalog.update_index(
+        "example",
+        [("100", "Old Bumped", "1 GB")],
+        activity_at=3000,
+    )
+
+    rows = catalog.from_index("example", {"per_page": 50, "merge_pages": 1}, 1)
+
+    assert [row[0] for row in rows] == ["100", "200", "999"]
