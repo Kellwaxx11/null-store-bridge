@@ -102,6 +102,7 @@ def test_rt_site_is_magnet_only_without_account_login():
     assert "bb_session" not in json.dumps(rt)
     assert "download_url" not in rt
     assert rt["topic"]["magnet"]
+    assert rt["auto_fetch"]["latest_interval_seconds"] == 300
 
 
 def test_upstream_sends_no_cookie_header(monkeypatch):

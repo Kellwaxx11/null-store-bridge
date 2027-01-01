@@ -14,7 +14,7 @@
     "merge_pages": 4,
     "auto_fetch": {
       "enabled": true,
-      "latest_interval_seconds": 3600,
+      "latest_interval_seconds": 300,
       "archive_interval_seconds": 900,
       "max_pages": 100,
       "topic_refresh_days": 30,
