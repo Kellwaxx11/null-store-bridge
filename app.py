@@ -77,6 +77,9 @@ LIST_PER_IP_MIN = int(os.environ.get("LIST_PER_IP_MIN", "60"))
 IMG_PER_IP_MIN = int(os.environ.get("IMG_PER_IP_MIN", "300"))
 DL_PER_IP_HOUR = int(os.environ.get("DL_PER_IP_HOUR", "20"))
 DL_GLOBAL_HOUR = int(os.environ.get("DL_GLOBAL_HOUR", "60"))
+REFRESH_NOW_COOLDOWN_SECONDS = max(
+    0, int(os.environ.get("REFRESH_NOW_COOLDOWN_SECONDS", "3600"))
+)
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
 
 MIME_BY_EXT = {
@@ -799,8 +802,13 @@ def refresh_status():
 def refresh_now(name):
     site_or_404(name)
     state = store.get_state(name)
-    if time.time() - float(state.get("manual_refresh", 0)) < 3600:
-        abort(429)
+    if REFRESH_NOW_COOLDOWN_SECONDS > 0:
+        elapsed = time.time() - float(state.get("manual_refresh", 0))
+        if elapsed < REFRESH_NOW_COOLDOWN_SECONDS:
+            retry = int(REFRESH_NOW_COOLDOWN_SECONDS - elapsed) + 1
+            return Response(
+                "Too many requests", status=429, headers={"Retry-After": str(retry)}
+            )
     store.update_state(name, latest_at=0, manual_refresh=time.time())
     return redirect(request.referrer or f"{PREFIX}/{name}/games/", code=303)
 

@@ -417,6 +417,31 @@ def test_topic_magnet_regex_fallback_without_anchor(monkeypatch):
     )
 
 
+def test_refresh_now_cooldown_is_configurable(monkeypatch, tmp_path):
+    import app
+    import core
+    from storage import BridgeStore
+
+    store = BridgeStore(str(tmp_path))
+    patch_everywhere(monkeypatch, "store", store)
+    client = app.app.test_client()
+
+    monkeypatch.setattr(app, "REFRESH_NOW_COOLDOWN_SECONDS", 3600)
+    first = client.post(f"{core.PREFIX}/rt/refresh-now/")
+    assert first.status_code == 303
+    state = store.get_state("rt")
+    assert state["latest_at"] == 0
+    assert state["manual_refresh"] > 0
+
+    second = client.post(f"{core.PREFIX}/rt/refresh-now/")
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+
+    monkeypatch.setattr(app, "REFRESH_NOW_COOLDOWN_SECONDS", 0)
+    third = client.post(f"{core.PREFIX}/rt/refresh-now/")
+    assert third.status_code == 303
+
+
 def test_auth_page_is_gone_and_status_has_no_auth_fields(monkeypatch, tmp_path):
     import app
     import core

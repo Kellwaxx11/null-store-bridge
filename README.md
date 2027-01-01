@@ -83,6 +83,7 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `LIVE_MIN_INTERVAL` | `6` | Seconds between live upstream searches |
 | `SEARCH_PER_PAGE` | `60` | Page size for search results on `/<source>/games/` |
 | `AUTO_FETCH_ENABLED` | `1` | `0` disables the worker for all sources |
+| `REFRESH_NOW_COOLDOWN_SECONDS` | `3600` | Minimum seconds between manual Refresh Now presses per source; `0` = unlimited |
 | `AUTO_FETCH_POLL_SECONDS` | `15` | Worker polling interval |
 | `AUTO_FETCH_JOBS_PER_POLL` | `4` | Jobs started per poll |
 | `TOPIC_REFRESH_DAYS` | `7` | Default topic metadata age limit (site setting wins) |
@@ -124,7 +125,7 @@ Keep `.env` out of version control. `RT_USERNAME`/`RT_PASSWORD`/`RT_BB_SESSION` 
 | `GET /games/` and `/games/page/<n>/` | Combined catalogue of every source. Optional `?source=<key>` filters to one source. With only one source configured, it forwards to that source's page |
 | `GET /<source>/games/` | The one page for browsers and NULL_store. Bare, it lists games newest first, ungrouped (what NULL_store reads), with the search box on top. Query: `q` (search words), `view=grid\|list`, `group=0\|1` (group releases of one game; default `1` when searching), `page`. Paged form: `/<source>/games/page/<n>/` |
 | `GET /<source>/g/<group-id>/` | One game with all of its releases (editions, regions, versions) |
-| `POST /<source>/refresh-now/` | Asks the worker to re-fetch the newest page now. Allowed once per hour (`429` otherwise). Redirects back |
+| `POST /<source>/refresh-now/` | Asks the worker to re-fetch the newest page now (worker picks it up within one poll cycle). At most once per `REFRESH_NOW_COOLDOWN_SECONDS` (`429` + `Retry-After` otherwise; `0` disables the cooldown). Redirects back |
 
 ### Game pages and files
 
