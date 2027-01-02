@@ -19,6 +19,7 @@ from core import load_index
 from core import load_meta
 from media import cover_base
 from media import cover_file
+from media import official_cover_state
 
 TTL = 600
 LIVE_SEARCH = os.environ.get("LIVE_SEARCH", "0") != "0"
@@ -295,6 +296,12 @@ def get_groups(name):
 
 
 def pick_cover_member(name, g):
+    # Prefer a member whose official icon is ready (the /img/ route
+    # materialises it into that member's slot on view); any cached
+    # website cover beats none.
+    for i in g["members"]:
+        if official_cover_state(name, i)[0] == "ready":
+            return i
     for i in g["members"]:
         if cover_file(cover_base(name, i)):
             return i

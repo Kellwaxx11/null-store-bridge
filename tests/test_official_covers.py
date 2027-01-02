@@ -4,6 +4,8 @@ from types import SimpleNamespace
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-official-cover-tests")
 
 from helpers import patch_everywhere
+import app
+import catalog
 import media
 import official_names
 import refresh_worker
@@ -214,3 +216,54 @@ def test_schedule_enqueues_cover_until_slot_holds_official(monkeypatch, tmp_path
     # Materialise the official icon into the slot; no more cover jobs.
     media.get_cover("example", site, "333")
     assert schedule() is False
+
+
+def _seed_official_file(tmp_path, cusa=CUSA, data=ICON_WEBP, ext="webp"):
+    covers_dir = tmp_path / "official-covers"
+    covers_dir.mkdir(parents=True, exist_ok=True)
+    (covers_dir / f"{cusa}.{ext}").write_bytes(data)
+
+
+def test_pick_cover_member_prefers_official_ready_member(monkeypatch, tmp_path):
+    store, _fake = _setup(monkeypatch, tmp_path, {})
+    store.save_meta("rt", "111", {}, ["CUSA00001"], "", "")
+    store.save_meta("rt", "222", {}, [CUSA], "", "")
+    for iid in ("111", "222"):
+        with open(media.cover_base("rt", iid) + ".jpg", "wb") as fh:
+            fh.write(WEBSITE)
+    group = {"members": ["111", "222"]}
+
+    assert catalog.pick_cover_member("rt", group) == "111"
+    _seed_official_file(tmp_path)
+    assert catalog.pick_cover_member("rt", group) == "222"
+
+
+def test_img_route_upgrades_website_slot_when_official_ready(monkeypatch, tmp_path):
+    store, _fake = _setup(monkeypatch, tmp_path, {})
+    _seed_meta(store, "333")
+    base = media.cover_base("rt", "333")
+    with open(base + ".jpg", "wb") as fh:
+        fh.write(WEBSITE)
+    _seed_official_file(tmp_path)
+
+    response = app.app.test_client().get("/rt/img/333.jpg")
+
+    assert response.status_code == 200
+    assert response.data == ICON_WEBP
+    assert response.mimetype == "image/webp"
+    assert media.cover_file(base).endswith(".webp")
+    assert not os.path.exists(base + ".jpg")
+
+
+def test_img_route_enqueues_cover_when_official_not_attempted(monkeypatch, tmp_path):
+    store, _fake = _setup(monkeypatch, tmp_path, {})
+    _seed_meta(store, "333")
+    base = media.cover_base("rt", "333")
+    with open(base + ".jpg", "wb") as fh:
+        fh.write(WEBSITE)
+
+    response = app.app.test_client().get("/rt/img/333.jpg")
+
+    assert response.status_code == 200
+    assert response.data == WEBSITE
+    assert store.job_exists("rt", "333", "cover") is True

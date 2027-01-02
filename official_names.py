@@ -28,6 +28,7 @@ import unicodedata
 
 from config import COVER_DIR
 from core import LOG, UPSTREAM
+from titles import deshout_words
 
 ORBIS_BASE = "https://orbispatches.com/"
 SONY_API = (
@@ -86,7 +87,7 @@ def latin_name(name):
 
 def _usable(name):
     name = clean_name(name or "")
-    return name if latin_name(name) else ""
+    return deshout_words(name) if latin_name(name) else ""
 
 
 def name_from_orbis_page(page, title_id):
@@ -158,8 +159,8 @@ def _store_name(title_id, name):
 
 
 _KEEP_UPPER = {
-    "NBA", "NHL", "MLB", "NFL", "FIFA", "UFC", "VR", "TV", "HD", "3D",
-    "PS4", "PS5", "RPG", "FPS",
+    "NBA", "NHL", "MLB", "NFL", "FIFA", "UFC", "PES", "VR", "TV", "HD", "3D",
+    "PS4", "PS5", "RPG", "FPS", "DLC", "GOTY",
     "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII",
 }
 

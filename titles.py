@@ -162,6 +162,27 @@ def norm_key(text):
     return " ".join(words)
 
 
+_KEEP_SHOUTING = {
+    "NBA", "NHL", "MLB", "NFL", "FIFA", "UFC", "PES", "VR", "TV", "HD",
+    "RPG", "FPS", "DLC", "GOTY",
+    "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII",
+}
+
+
+def deshout_words(name):
+    """Title-case ALL-CAPS words of 3+ letters ("FREEDOM WARS Remastered"
+    -> "Freedom Wars Remastered"), keeping acronyms, roman numerals and
+    digit-led tokens ("NBA 2K14") intact. Sources such as orbispatches
+    and the PlayStation Store publish some names in shouty caps."""
+    out = []
+    for tok in (name or "").split(" "):
+        if tok.isalpha() and tok.isupper() and len(tok) >= 3 and tok not in _KEEP_SHOUTING:
+            out.append(tok[:1].upper() + tok[1:].lower())
+        else:
+            out.append(tok)
+    return " ".join(out)
+
+
 def split_tag_tokens(content):
     parts = []
     start = 0
@@ -233,7 +254,7 @@ def parse_title(title, official_name=None):
         "extra": "",
     }
     if official_name and official_name.strip():
-        official = official_name.strip()
+        official = deshout_words(official_name.strip())
         info["name"] = official
         key = norm_key(official)
         if len(key) >= 3 and key not in aliases:
@@ -350,7 +371,7 @@ def build_groups(entries, meta, manual):
         names = Counter(parsed[i]["name"] for i in members)
         top = max(names.items(), key=lambda kv: (kv[1], -len(kv[0])))[0]
         official = [meta.get(i, {}).get("official_name") for i in members]
-        official = [o.strip() for o in official if o and o.strip()]
+        official = [deshout_words(o.strip()) for o in official if o and o.strip()]
         if official:
             top = Counter(official).most_common(1)[0][0]
         g = {

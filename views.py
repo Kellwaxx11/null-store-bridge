@@ -3,7 +3,7 @@
 import re
 from html import escape
 from flask import Response
-from titles import lang_label
+from titles import deshout_words, lang_label
 from core import PREFIX
 from nav import site_nav_html
 
@@ -218,7 +218,7 @@ def clean_card(name, iid, p, size, has_cover, href=None, cover_id=None, extra=No
     source_meta = source_meta or {}
     # Official name (orbispatches/Sony, resolved by title ID) when known;
     # this is the text NULL_store reads as the game title.
-    display_title = (source_meta.get("official_name") or "").strip() or p.get("name", "")
+    display_title = deshout_words((source_meta.get("official_name") or "").strip()) or p.get("name", "")
     release = {
         "platform": p.get("platform", ""),
         "edition": p.get("edition", ""),

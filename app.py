@@ -49,6 +49,9 @@ from media import (
     cover_base,
     cover_file,
     age,
+    official_cover_state,
+    materialize_official,
+    same_cover_file,
 )
 from catalog import (
     patterns_lock,
@@ -761,7 +764,17 @@ def cover(name, iid):
     path = cover_file(base)
     none = base + ".none"
     missing_is_recent = os.path.exists(none) and age(none) < NONE_RETRY
-    if (not path and not missing_is_recent) or (path and age(path) >= COVER_MAX_AGE):
+    off_state, off_path = official_cover_state(name, iid)
+    slot_is_official = bool(path and same_cover_file(path, off_path))
+    if path and off_state == "ready" and not slot_is_official:
+        upgraded = materialize_official(name, iid)
+        if upgraded:
+            path = upgraded
+            slot_is_official = True
+    if ((not path and not missing_is_recent)
+            or (path and age(path) >= COVER_MAX_AGE)
+            or off_state == "unknown"
+            or (off_state == "ready" and path and not slot_is_official)):
         store.enqueue(name, iid, "cover")
     if not path:
         abort(404)

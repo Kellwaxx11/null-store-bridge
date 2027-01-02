@@ -565,6 +565,16 @@ def _official_cover(name, iid, base):
     return None
 
 
+def materialize_official(name, iid):
+    """If an official icon is already cached for this topic's title ID,
+    copy it into the topic's cover slot and return the slot path.
+    Returns None otherwise; never touches the network."""
+    state, _path = official_cover_state(name, iid)
+    if state != "ready":
+        return None
+    return _official_cover(name, iid, cover_base(name, iid))
+
+
 def get_cover(name, site, iid):
     base = cover_base(name, iid)
     # Official covers first (orbispatches icon, then Sony store icon);

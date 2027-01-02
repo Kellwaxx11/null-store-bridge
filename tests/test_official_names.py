@@ -177,6 +177,16 @@ def test_parse_title_official_name_supplies_missing_edition():
     assert parsed["edition"] == "Definitive Edition"
 
 
+def test_official_name_shouting_words_are_title_cased():
+    page = _orbis_page("CUSA48975", "FREEDOM WARS Remastered")
+    assert official_names.name_from_orbis_page(page, "CUSA48975") == "Freedom Wars Remastered"
+    parsed = parse_title("[PS4] FREEDOM WARS Remastered [JPN] [1.09]",
+                         "FREEDOM WARS Remastered")
+    assert parsed["name"] == "Freedom Wars Remastered"
+    # Acronyms and digit-led tokens keep their casing.
+    assert parse_title("[PS4] NBA 2K14 [USA]", "NBA 2K14")["name"] == "NBA 2K14"
+
+
 def test_build_groups_unions_by_official_name_alias():
     entries = {
         "1": ["[PS4] Pro Evolution Soccer 2020 [EUR] [1.01]", "30 GB", 0.0],
