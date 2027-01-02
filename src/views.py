@@ -12,7 +12,7 @@ body{font-family:sans-serif;background:#111;color:#eee;margin:16px}
 a{color:#7cf;text-decoration:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
 article.card{background:#1c1c1c;border-radius:10px;padding:10px;overflow:hidden}
-article.card img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:6px;background:#222}
+article.card img{display:block;width:100%;max-width:100%;aspect-ratio:1/1;object-fit:contain;border-radius:6px;background:#1c1c1c}
 .card-title{display:block;margin-top:8px;font-size:18px;font-weight:700;line-height:1.25;color:#fff}
 .card-details{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}
 .card-fact{display:inline-block;background:#242424;border:1px solid #343434;color:#cfd8dc;
@@ -58,7 +58,7 @@ form.pattern-form button{padding:8px 14px;border:0;border-radius:6px;background:
 .list{display:flex;flex-direction:column;gap:6px}
 .list article.card{display:flex;align-items:center;gap:12px;padding:6px 10px}
 .list article.card>a{display:flex;align-items:center;gap:12px;flex:1}
-.list article.card img{width:44px;height:58px;aspect-ratio:auto;flex:none}
+.list article.card img{width:44px;height:44px;aspect-ratio:auto;flex:none}
 .list .card-title{margin:0;font-size:16px}
 .list .card-details{margin-top:4px}
 .list .chips{margin-top:4px}

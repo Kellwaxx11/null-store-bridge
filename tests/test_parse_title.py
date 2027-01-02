@@ -108,6 +108,10 @@ def test_clean_card_exposes_release_metadata_and_size():
     # Big title first; region/language/version/size are pill facts/chips.
     assert card.index('class="card-title"') < card.index('class="card-fact"')
     assert 'class="card-fact">USA</span>' in card
+    # Covers fit inside the card: square box (official PS4 icons are square)
+    # with contain, so no source aspect ratio is cropped or overflows.
+    assert ("article.card img{display:block;width:100%;max-width:100%;"
+            "aspect-ratio:1/1;object-fit:contain") in views.CSS
     assert ".card-title{display:block;margin-top:8px;font-size:18px" in views.CSS
     assert ".chip{font-size:11px;background:#2b2b2b" in views.CSS
     assert "border-radius:999px" in views.CSS
