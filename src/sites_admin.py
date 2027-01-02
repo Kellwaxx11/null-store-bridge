@@ -6,7 +6,7 @@ from html import escape
 
 from flask import Response, abort, redirect, request
 
-from core import (
+from .core import (
     PREFIX,
     SITES,
     load_base_sites,
@@ -14,7 +14,7 @@ from core import (
     reload_sites,
     save_custom_sites,
 )
-from views import page_html
+from .views import page_html
 
 KEY_OK = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 

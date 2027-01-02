@@ -1,4 +1,4 @@
-import os, re, time, threading
+import hmac, os, re, time, threading
 from collections import (
     defaultdict,
     deque,
@@ -10,12 +10,8 @@ from urllib.parse import (
 )
 from flask import Flask, Response, abort, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException
-from cookie_store import load_cookie_file, save_cookies
-from upstream import (
-    UpstreamError,
-)
-from config import COVER_DIR
-from titles import (
+from .config import COVER_DIR, DATA_DIR
+from .titles import (
     apply_patterns,
     parse_title,
     read_patterns,
@@ -23,14 +19,14 @@ from titles import (
     unknown_tokens,
     version_key,
 )
-from core import (
-    UPSTREAM,
+from .core import (
+    LOG,
     store,
     fetch,
     load_index,
     load_meta,
 )
-from topics import (
+from .topics import (
     LABELS,
     meta_desc,
     translated_topic_waiting,
@@ -38,36 +34,41 @@ from topics import (
     tr_known,
     translated_topic,
 )
-from core import (
+from .core import (
     PREFIX,
     SITES,
     ID_OK,
 )
-from media import (
+from . import runtime_settings
+from .media import (
     COVER_MAX_AGE,
     NONE_RETRY,
     torrent_cached,
     torrent_store,
     cached_magnet,
+    resolve_torrent,
     cover_base,
     cover_file,
     age,
+    official_cover_state,
+    materialize_official,
+    same_cover_file,
 )
-from catalog import (
+from .catalog import (
     patterns_lock,
     refresh_parser,
     live_search,
     listing,
     get_groups,
     pick_cover_member,
+    activity_of,
 )
-from views import (
+from .views import (
     COPY_SCRIPT,
     TR_SCRIPT,
     CHECK_SCRIPT,
     MAGNET_SCRIPT,
     page_html,
-    games_url,
     chips_for,
     chips_html,
     clean_card,
@@ -75,13 +76,16 @@ from views import (
 
 # Bridge endpoints intentionally live at the origin root. A URL prefix is not
 # an authentication boundary and made local network sources brittle to configure.
-SEARCH_PER_PAGE = int(os.environ.get("SEARCH_PER_PAGE", "60"))
+SEARCH_PER_PAGE = max(1, runtime_settings.get_int("SEARCH_PER_PAGE", 60))
 
-LIST_PER_IP_MIN = int(os.environ.get("LIST_PER_IP_MIN", "60"))
-IMG_PER_IP_MIN = int(os.environ.get("IMG_PER_IP_MIN", "300"))
-DL_PER_IP_HOUR = int(os.environ.get("DL_PER_IP_HOUR", "20"))
-DL_GLOBAL_HOUR = int(os.environ.get("DL_GLOBAL_HOUR", "60"))
-TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
+LIST_PER_IP_MIN = max(0, runtime_settings.get_int("LIST_PER_IP_MIN", 60))
+IMG_PER_IP_MIN = max(0, runtime_settings.get_int("IMG_PER_IP_MIN", 300))
+DL_PER_IP_HOUR = max(0, runtime_settings.get_int("DL_PER_IP_HOUR", 20))
+DL_GLOBAL_HOUR = max(0, runtime_settings.get_int("DL_GLOBAL_HOUR", 60))
+REFRESH_NOW_COOLDOWN_SECONDS = max(
+    0, runtime_settings.get_int("REFRESH_NOW_COOLDOWN_SECONDS", 3600)
+)
+TRUST_PROXY = runtime_settings.get_bool("TRUST_PROXY", False)
 
 MIME_BY_EXT = {
     "jpg": "image/jpeg",
@@ -94,8 +98,9 @@ MIME_BY_EXT = {
 apply_patterns()
 
 
+os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(COVER_DIR, exist_ok=True)
-store.migrate_json_once(SITES, COVER_DIR)
+store.migrate_json_once(SITES, DATA_DIR)
 app = Flask(__name__)
 hits = defaultdict(deque)
 lock = threading.Lock()
@@ -126,6 +131,61 @@ def client_ip():
         if fwd:
             return fwd.split(",")[0].strip()
     return request.remote_addr or "unknown"
+
+
+def _is_admin_path(path):
+    return (
+        path == f"{PREFIX}/settings" or path.startswith(f"{PREFIX}/settings/")
+        or path == f"{PREFIX}/sites" or path.startswith(f"{PREFIX}/sites/")
+    )
+
+
+def _admin_token():
+    return runtime_settings.get_str("ADMIN_TOKEN", "")
+
+
+def _token_matches(candidate):
+    token = _admin_token()
+    return bool(token and candidate and hmac.compare_digest(str(candidate), token))
+
+
+def _admin_authorized():
+    """True when ADMIN_TOKEN is unset (admin pages open) or the request
+    carries the token as HTTP Basic password (any user name), a Bearer /
+    X-Admin-Token header, or an admin_token form/query field."""
+    if not _admin_token():
+        return True
+    auth = request.authorization
+    if auth is not None and auth.type == "basic":
+        if _token_matches(auth.password) or _token_matches(auth.username):
+            return True
+    header = request.headers.get("Authorization", "")
+    if header.lower().startswith("bearer ") and _token_matches(header[7:].strip()):
+        return True
+    if _token_matches(request.headers.get("X-Admin-Token", "")):
+        return True
+    if _token_matches(request.form.get("admin_token", "")):
+        return True
+    if _token_matches(request.form.get("token", "")):
+        return True
+    if _token_matches(request.args.get("admin_token", "")):
+        return True
+    if _token_matches(request.args.get("token", "")):
+        return True
+    return False
+
+
+@app.before_request
+def admin_auth():
+    # Only the admin UIs are gated; catalogue/media/health stay open so
+    # the PS4 client (which sends no credentials) keeps working.
+    if _is_admin_path(request.path) and not _admin_authorized():
+        return Response(
+            "Unauthorized",
+            status=401,
+            headers={"WWW-Authenticate": 'Basic realm="NULL_store Bridge admin", charset="UTF-8"'},
+        )
+    return None
 
 
 @app.before_request
@@ -214,14 +274,14 @@ def all_games(page=1):
                 continue
             seen.add(key)
             numeric_id = int(iid) if str(iid).isdigit() else 0
-            entries.append((numeric_id, name, str(iid), value[0], value[1] if len(value) > 1 else "", meta.get(str(iid), {})))
-    entries.sort(key=lambda row: (row[0], row[1]), reverse=True)
+            entries.append((numeric_id, name, str(iid), value[0], value[1] if len(value) > 1 else "", meta.get(str(iid), {}), activity_of(value)))
+    entries.sort(key=lambda row: (row[6], row[0], row[1]), reverse=True)
     start = (page - 1) * SEARCH_PER_PAGE
     chunk = entries[start:start + SEARCH_PER_PAGE]
     cards = []
-    for _, name, iid, title, size, source_meta in chunk:
+    for _, name, iid, title, size, source_meta, _act in chunk:
         site = SITES[name]
-        parsed = parse_title(title)
+        parsed = parse_title(title, (source_meta or {}).get("official_name"))
         card = clean_card(name, iid, parsed, size, bool(site.get("cover")), source_meta=source_meta)
         label = escape(site.get("label", name))
         card = card.replace("</article>", f'<span class="chip source-chip">{label}</span></article>')
@@ -345,15 +405,18 @@ def games(name, page=1):
     else:
         if toks:
             found = [
-                (i, v[0], v[1])
+                (i, v[0], v[1], activity_of(v))
                 for i, v in idx.items()
-                if all(t in v[0].lower() for t in toks)
+                if isinstance(v, (list, tuple)) and v and all(
+                    t in (v[0] + " " + ((source_meta.get(i) or {}).get("official_name") or "")).lower()
+                    for t in toks
+                )
             ]
             found.sort(
-                key=lambda x: int(x[0]) if x[0].isdigit() else 0, reverse=True
+                key=lambda x: (x[3], int(x[0]) if x[0].isdigit() else 0), reverse=True
             )
             start = (page - 1) * SEARCH_PER_PAGE
-            items = found[start:start + SEARCH_PER_PAGE]
+            items = [(i, t, s) for i, t, s, _act in found[start:start + SEARCH_PER_PAGE]]
             has_next = start + SEARCH_PER_PAGE < len(found)
             info = f"{len(found)} results for “{q}” · {len(idx)} posts indexed"
         else:
@@ -361,8 +424,9 @@ def games(name, page=1):
             has_next = bool(items)
             info = f"Page {page} · {len(items)} posts"
         for iid, title, size in items:
-            parts.append(clean_card(name, iid, parse_title(title), size, has_cover,
-                                    source_meta=source_meta.get(iid, {})))
+            parts.append(clean_card(name, iid, parse_title(
+                title, (source_meta.get(iid) or {}).get("official_name")), size, has_cover,
+                source_meta=source_meta.get(iid, {})))
     info += live_note
 
     bar = (
@@ -603,9 +667,9 @@ def meta_desc_with_original(desc, name, iid, info):
     indexed = load_index(name).get(iid)
     raw = indexed[0] if isinstance(indexed, list) and indexed else ""
     raw = raw or (info.get("title") or "")
-    sep = os.environ.get("DESC_FOOTER_SEPARATOR", "  |  ").replace("\\n", "\n")
+    sep = runtime_settings.get_str("DESC_FOOTER_SEPARATOR", "  |  ").replace("\\n", "\n")
     footer = f"{sep}Original torrent name: {raw}" if raw else ""
-    cap = min(2900, int(os.environ.get("DESC_MAX_CHARS", "2900")))
+    cap = min(2900, runtime_settings.get_int("DESC_MAX_CHARS", 2900))
     return meta_desc(desc, limit=cap - len(footer.encode("utf-8"))) + footer
 
 
@@ -643,12 +707,21 @@ def item(name, iid):
     if release:
         release_chips = chips_for(release, indexed[1] if len(indexed) > 1 else "")
         parts.append(chips_html(release_chips))
-    parts.append(
-        f'<a class="download-button" href="{PREFIX}/{name}/dl/{iid}.torrent">'
-        "Download .torrent</a>"
-    )
     script = ""
     magnet = info.get("magnet") or cached_magnet(name, site, iid, fetch_missing=False)
+    if magnet and site.get("magnet_only"):
+        # Magnet-capable NULL_store builds parse this anchor directly and fetch
+        # the torrent details from peers themselves; older builds fall back to
+        # the /dl/ link below whenever the magnet is not known at render time.
+        parts.append(
+            f'<a class="download-button" href="{escape(magnet, quote=True)}">'
+            "Download magnet</a>"
+        )
+    else:
+        parts.append(
+            f'<a class="download-button" href="{PREFIX}/{name}/dl/{iid}.torrent">'
+            "Download .torrent</a>"
+        )
     if magnet:
         safe = escape(magnet, quote=True)
         parts.append(
@@ -715,12 +788,23 @@ def download(name, iid):
     site = site_or_404(name)
     if not ID_OK.fullmatch(iid):
         abort(404)
+    if site.get("magnet_only"):
+        try:
+            data = resolve_torrent(name, site, iid)
+        except Exception as exc:
+            LOG.warning("magnet resolve failed for %s/%s: %s", name, iid, exc)
+            abort(502, "could not build .torrent from magnet link")
+        return Response(
+            data,
+            mimetype="application/x-bittorrent",
+            headers={"Content-Disposition": f'attachment; filename="{iid}.torrent"'},
+        )
     url = site["download_url"].format(base=site["base"], id=iid)
     referer = site.get("referer_url", "").format(base=site["base"], id=iid) or None
     r = fetch(site, url, referer)
     magic = site.get("torrent_magic", "d").encode()
     if not r.content.startswith(magic):
-        abort(502, "not a torrent: session cookie expired?")
+        abort(502, "upstream did not return a torrent file")
     return Response(
         r.content,
         mimetype="application/x-bittorrent",
@@ -737,7 +821,17 @@ def cover(name, iid):
     path = cover_file(base)
     none = base + ".none"
     missing_is_recent = os.path.exists(none) and age(none) < NONE_RETRY
-    if (not path and not missing_is_recent) or (path and age(path) >= COVER_MAX_AGE):
+    off_state, off_path = official_cover_state(name, iid)
+    slot_is_official = bool(path and same_cover_file(path, off_path))
+    if path and off_state == "ready" and not slot_is_official:
+        upgraded = materialize_official(name, iid)
+        if upgraded:
+            path = upgraded
+            slot_is_official = True
+    if ((not path and not missing_is_recent)
+            or (path and age(path) >= COVER_MAX_AGE)
+            or off_state == "unknown"
+            or (off_state == "ready" and path and not slot_is_official)):
         store.enqueue(name, iid, "cover")
     if not path:
         abort(404)
@@ -756,67 +850,6 @@ def health():
     return jsonify({"status": "ok"})
 
 
-@app.route(f"{PREFIX}/auth/", methods=["GET", "POST"])
-def auth_settings():
-    site = SITES.get("rt")
-    if not site or not site.get("cookies"):
-        abort(404)
-    message = ""
-    message_kind = ""
-    if request.method == "POST":
-        try:
-            cookie_values = {
-                "cf_clearance": request.form.get("cf_clearance", "").strip(),
-                "bb_session": request.form.get("bb_session", "").strip(),
-            }
-            cookie_file = os.environ.get("COOKIE_SYNC_FILE", os.path.join(COVER_DIR, "_cookies.json"))
-            saved_at = save_cookies(cookie_values, cookie_file, os.environ.get("COOKIE_ENV_PATH", ""))
-            UPSTREAM.reset_sessions()
-            listing_url = site["listing_url"].format(base=site["base"], page=1, offset=0)
-            UPSTREAM.fetch(site, listing_url)
-            store.update_state(
-                "rt", auth_ok=True, auth_checked_at=saved_at,
-                latest_error="", last_job_error="",
-            )
-            message = "Cookies saved. RuTracker connection verified."
-            message_kind = "ok"
-        except (ValueError, UpstreamError, OSError) as exc:
-            store.update_state("rt", auth_ok=False, last_job_error=str(exc)[:500])
-            message = str(exc) if isinstance(exc, ValueError) else "Cookies were saved, but RuTracker still returned an error. Check that both values are current."
-            message_kind = "error"
-
-    state = store.get_state("rt")
-    persisted = load_cookie_file(os.environ.get("COOKIE_SYNC_FILE", os.path.join(COVER_DIR, "_cookies.json")))
-    configured = bool(persisted.get("cookies") or all(
-        os.environ.get(env_name) for env_name in site.get("cookies", {}).values()
-    ))
-    if not message:
-        if state.get("auth_ok") is True:
-            message, message_kind = "RuTracker connection verified.", "ok"
-        elif state.get("auth_ok") is False:
-            message, message_kind = "The last RuTracker check failed. Update both cookies below.", "error"
-        elif configured:
-            message = "Cookies are configured. Connection has not been checked recently."
-            message_kind = "info"
-        else:
-            message = "Cookies have not been added yet."
-            message_kind = "info"
-    status_class = "ok" if message_kind == "ok" else "error" if message_kind == "error" else "info"
-    body = (
-        '<main class="auth-card"><h1>RuTracker cookies</h1>'
-        '<p>Copy <code>cf_clearance</code> and <code>bb_session</code> from your browser’s site-cookie storage, then paste them here. '
-        'The bridge checks the source after saving and updates its local .env file.</p>'
-        f'<p class="auth-status {status_class}">{escape(message)}</p>'
-        f'<form method="post" action="{PREFIX}/auth/">'
-        '<label>cf_clearance<input type="password" name="cf_clearance" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>'
-        '<label>bb_session<input type="password" name="bb_session" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>'
-        '<button type="submit">Save cookies and test connection</button></form>'
-        '<p class="auth-help">Cookie values are not shown again or written to application logs. On Android, open this page over your trusted home network. '
-        'Do not share the values or submit them to a public website.</p></main>'
-    )
-    return page_html(body, "RuTracker cookies")
-
-
 @app.route(f"{PREFIX}/status/")
 def refresh_status():
     now = time.time()
@@ -830,11 +863,9 @@ def refresh_status():
         rows.append({
             "id": name,
             "label": site.get("label", name),
-            "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and config.get("enabled", True),
+            "enabled": runtime_settings.get_bool("AUTO_FETCH_ENABLED", True) and config.get("enabled", True),
             "last_success": state.get("latest_success"),
             "last_error": error,
-            "auth_required": bool(state.get("auth_ok") is False),
-            "auth_checked_at": state.get("auth_checked_at"),
             "latest_count": state.get("latest_count", 0),
             "deep_page": state.get("deep_page", 2),
             "pending_jobs": store.job_count(name),
@@ -846,19 +877,29 @@ def refresh_status():
 def refresh_now(name):
     site_or_404(name)
     state = store.get_state(name)
-    if time.time() - float(state.get("manual_refresh", 0)) < 3600:
-        abort(429)
+    if REFRESH_NOW_COOLDOWN_SECONDS > 0:
+        elapsed = time.time() - float(state.get("manual_refresh", 0))
+        if elapsed < REFRESH_NOW_COOLDOWN_SECONDS:
+            retry = int(REFRESH_NOW_COOLDOWN_SECONDS - elapsed) + 1
+            return Response(
+                "Too many requests", status=429, headers={"Retry-After": str(retry)}
+            )
     store.update_state(name, latest_at=0, manual_refresh=time.time())
     return redirect(request.referrer or f"{PREFIX}/{name}/games/", code=303)
 
-from home import register_home  # noqa: E402
+from .home import register_home  # noqa: E402
 
 register_home(app)
 
-from unify import register_unify  # noqa: E402
+from .unify import register_unify  # noqa: E402
 
 register_unify(app)
 
-from sites_admin import register_sites_admin  # noqa: E402
+from .sites_admin import register_sites_admin  # noqa: E402
 
 register_sites_admin(app)
+
+from .settings_admin import register_settings_admin  # noqa: E402
+
+register_settings_admin(app)
+runtime_settings.apply_constants()

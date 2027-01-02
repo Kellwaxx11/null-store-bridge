@@ -13,11 +13,21 @@ class BridgeStore:
         self.path = os.path.join(data_dir, "bridge.sqlite3")
         self._init_db()
 
+    @staticmethod
+    def _configure(db):
+        """Apply the concurrency pragmas to *every* connection, so the
+        gunicorn threads and the refresh worker (separate process) wait
+        on each other's locks instead of failing with
+        ``database is locked``."""
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
+        db.execute("PRAGMA synchronous=NORMAL").fetchone()
+        db.execute("PRAGMA busy_timeout=5000").fetchone()
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=30000")
+        self._configure(db)
         try:
             yield db
             db.commit()
@@ -28,20 +38,20 @@ class BridgeStore:
             db.close()
 
     def _init_db(self):
-        with sqlite3.connect(self.path, timeout=30) as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=NORMAL")
+        with self.connect() as db:
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS index_entries (
                     site TEXT NOT NULL, iid TEXT NOT NULL, title TEXT NOT NULL,
                     size TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL,
+                    activity_at REAL NOT NULL DEFAULT 0,
                     PRIMARY KEY(site, iid)
                 );
                 CREATE TABLE IF NOT EXISTS topic_meta (
                     site TEXT NOT NULL, iid TEXT NOT NULL,
                     fields_json TEXT NOT NULL DEFAULT '{}', cusa_json TEXT NOT NULL DEFAULT '[]',
                     description TEXT NOT NULL DEFAULT '', topic_title TEXT NOT NULL DEFAULT '',
+                    official_name TEXT NOT NULL DEFAULT '',
                     updated_at REAL NOT NULL,
                     PRIMARY KEY(site, iid)
                 );
@@ -61,6 +71,16 @@ class BridgeStore:
                 );
                 """
             )
+            columns = {row[1] for row in db.execute("PRAGMA table_info(index_entries)")}
+            if "activity_at" not in columns:
+                db.execute(
+                    "ALTER TABLE index_entries ADD COLUMN activity_at REAL NOT NULL DEFAULT 0"
+                )
+            meta_columns = {row[1] for row in db.execute("PRAGMA table_info(topic_meta)")}
+            if "official_name" not in meta_columns:
+                db.execute(
+                    "ALTER TABLE topic_meta ADD COLUMN official_name TEXT NOT NULL DEFAULT ''"
+                )
 
     def migrate_json_once(self, sites, data_dir):
         """Import the old per-site JSON files once; SQLite is authoritative after this."""
@@ -102,20 +122,52 @@ class BridgeStore:
     def load_index(self, site):
         with self.connect() as db:
             rows = db.execute(
-                "SELECT iid,title,size FROM index_entries WHERE site=?", (site,)
+                "SELECT iid,title,size,activity_at FROM index_entries WHERE site=?"
+                " ORDER BY activity_at DESC, CAST(iid AS INTEGER) DESC",
+                (site,),
             ).fetchall()
-        return {row["iid"]: [row["title"], row["size"]] for row in rows}
+        return {
+            row["iid"]: [row["title"], row["size"], float(row["activity_at"] or 0)]
+            for row in rows
+        }
 
-    def update_index(self, site, items):
+    def update_index(self, site, items, activity_at=None):
         now = time.time()
+        base = now if activity_at is None else float(activity_at)
         with self.connect() as db:
             db.executemany(
-                """INSERT INTO index_entries(site,iid,title,size,updated_at) VALUES(?,?,?,?,?)
+                """INSERT INTO index_entries(site,iid,title,size,updated_at,activity_at)
+                   VALUES(?,?,?,?,?,?)
                    ON CONFLICT(site,iid) DO UPDATE SET title=excluded.title,
-                   size=excluded.size,updated_at=excluded.updated_at
-                   WHERE index_entries.title!=excluded.title OR index_entries.size!=excluded.size""",
-                [(site, str(iid), str(title), str(size or ""), now) for iid, title, size in items],
+                   size=excluded.size,
+                   updated_at=CASE WHEN index_entries.title!=excluded.title
+                                   OR index_entries.size!=excluded.size
+                                   THEN excluded.updated_at ELSE index_entries.updated_at END,
+                   activity_at=excluded.activity_at""",
+                [
+                    (site, str(iid), str(title), str(size or ""), now, base - pos * 0.001)
+                    for pos, (iid, title, size) in enumerate(items)
+                ],
             )
+
+    def delete_entries(self, site, iids):
+        """Delete index rows (plus metadata/jobs) for excluded topics.
+
+        Returns how many index rows were removed.
+        """
+        ids = [str(i) for i in iids]
+        if not ids:
+            return 0
+        deleted = 0
+        with self.connect() as db:
+            for iid in ids:
+                cur = db.execute(
+                    "DELETE FROM index_entries WHERE site=? AND iid=?", (site, iid)
+                )
+                deleted += max(0, cur.rowcount)
+                db.execute("DELETE FROM topic_meta WHERE site=? AND iid=?", (site, iid))
+                db.execute("DELETE FROM refresh_jobs WHERE site=? AND iid=?", (site, iid))
+        return deleted
 
     def load_meta(self, site):
         with self.connect() as db:
@@ -132,6 +184,7 @@ class BridgeStore:
                 "cusa": cusa if isinstance(cusa, list) else [],
                 "description": row["description"],
                 "topic_title": row["topic_title"],
+                "official_name": row["official_name"] or "",
                 "_updated_at": row["updated_at"],
             }
         return result
@@ -160,6 +213,7 @@ class BridgeStore:
             "cusa": cusa if isinstance(cusa, list) else [],
             "description": row["description"],
             "topic_title": row["topic_title"],
+            "official_name": row["official_name"] or "",
             "_updated_at": row["updated_at"],
         }
 
@@ -174,12 +228,20 @@ class BridgeStore:
             ).fetchone()
         return float(row[0] or 0)
 
-    def save_meta(self, site, iid, fields, cusa, description, topic_title):
+    def activity_revision(self, site):
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT MAX(activity_at) FROM index_entries WHERE site=?", (site,)
+            ).fetchone()
+        return float(row[0] or 0)
+
+    def save_meta(self, site, iid, fields, cusa, description, topic_title, official_name=None):
         now = time.time()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute(
-                "SELECT fields_json,cusa_json,description,topic_title FROM topic_meta WHERE site=? AND iid=?",
+                "SELECT fields_json,cusa_json,description,topic_title,official_name"
+                " FROM topic_meta WHERE site=? AND iid=?",
                 (site, str(iid)),
             ).fetchone()
             old_fields, old_cusa = {}, []
@@ -192,17 +254,23 @@ class BridgeStore:
             merged_fields = dict(old_fields) if isinstance(old_fields, dict) else {}
             merged_fields.update(fields)
             merged_cusa = sorted(set((old_cusa if isinstance(old_cusa, list) else []) + list(cusa)))
+            merged_official = (
+                str(official_name) if official_name is not None
+                else ((old["official_name"] or "") if old else "")
+            )
             db.execute(
                 """INSERT INTO topic_meta
-                   (site,iid,fields_json,cusa_json,description,topic_title,updated_at)
-                   VALUES(?,?,?,?,?,?,?)
+                   (site,iid,fields_json,cusa_json,description,topic_title,official_name,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?)
                    ON CONFLICT(site,iid) DO UPDATE SET fields_json=excluded.fields_json,
                    cusa_json=excluded.cusa_json,description=excluded.description,
-                   topic_title=excluded.topic_title,updated_at=excluded.updated_at""",
+                   topic_title=excluded.topic_title,official_name=excluded.official_name,
+                   updated_at=excluded.updated_at""",
                 (site, str(iid), json.dumps(merged_fields, ensure_ascii=False),
                  json.dumps(merged_cusa, ensure_ascii=False),
                  description or (old["description"] if old else ""),
-                 topic_title or (old["topic_title"] if old else ""), now),
+                 topic_title or (old["topic_title"] if old else ""),
+                 merged_official, now),
             )
 
     def enqueue(self, site, iid, kind, due=None):
@@ -213,6 +281,40 @@ class BridgeStore:
                    ON CONFLICT(site,iid,kind) DO NOTHING""",
                 (site, str(iid), kind, due),
             )
+
+    def enqueue_many(self, site, iids, kind, due=None):
+        """Queue one job kind for many topics in a single transaction.
+        Returns how many topic ids were given (duplicates removed)."""
+        due = time.time() if due is None else float(due)
+        unique = list(dict.fromkeys(str(i) for i in iids))
+        if not unique:
+            return 0
+        with self.connect() as db:
+            db.executemany(
+                """INSERT INTO refresh_jobs(site,iid,kind,next_due) VALUES(?,?,?,?)
+                   ON CONFLICT(site,iid,kind) DO NOTHING""",
+                [(site, iid, kind, due) for iid in unique],
+            )
+        return len(unique)
+
+    def clear_official_names(self, site=None):
+        """Blank every stored official name (titles cache maintenance).
+        updated_at is bumped so cached release groups are rebuilt."""
+        now = time.time()
+        with self.connect() as db:
+            if site:
+                cur = db.execute(
+                    "UPDATE topic_meta SET official_name='', updated_at=?"
+                    " WHERE site=? AND official_name<>''",
+                    (now, site),
+                )
+            else:
+                cur = db.execute(
+                    "UPDATE topic_meta SET official_name='', updated_at=?"
+                    " WHERE official_name<>''",
+                    (now,),
+                )
+            return max(0, cur.rowcount)
 
     def job_exists(self, site, iid, kind):
         with self.connect() as db:

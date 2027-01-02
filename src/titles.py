@@ -2,7 +2,7 @@
 
 import json, os, re, unicodedata
 from collections import Counter
-from config import COVER_DIR
+from .config import DATA_DIR
 
 EDITION_BASE = [
     ("Game of the Year Edition", r"game of the year(?: edition)?|goty(?: edition)?"),
@@ -51,7 +51,7 @@ LANG_NAMES_BASE = {
     "gre": "Greek", "heb": "Hebrew", "tha": "Thai", "fullrus": "Full Russian",
     "full rus": "Full Russian",
 }
-PATTERNS_PATH = os.path.join(COVER_DIR, "_patterns.json")
+PATTERNS_PATH = os.path.join(DATA_DIR, "_patterns.json")
 REGION_ONLY = set(REGION_BASE)
 LANG_NAMES = dict(LANG_NAMES_BASE)
 LANG_RE = re.compile("^(" + "|".join(LANG_BASE) + ")$", re.I)
@@ -126,7 +126,7 @@ def apply_patterns():
 
 
 def save_patterns(data):
-    os.makedirs(COVER_DIR, exist_ok=True)
+    os.makedirs(DATA_DIR, exist_ok=True)
     with open(PATTERNS_PATH + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(PATTERNS_PATH + ".tmp", PATTERNS_PATH)
@@ -162,6 +162,27 @@ def norm_key(text):
     return " ".join(words)
 
 
+_KEEP_SHOUTING = {
+    "NBA", "NHL", "MLB", "NFL", "FIFA", "UFC", "PES", "VR", "TV", "HD",
+    "RPG", "FPS", "DLC", "GOTY",
+    "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII",
+}
+
+
+def deshout_words(name):
+    """Title-case ALL-CAPS words of 3+ letters ("FREEDOM WARS Remastered"
+    -> "Freedom Wars Remastered"), keeping acronyms, roman numerals and
+    digit-led tokens ("NBA 2K14") intact. Sources such as orbispatches
+    and the PlayStation Store publish some names in shouty caps."""
+    out = []
+    for tok in (name or "").split(" "):
+        if tok.isalpha() and tok.isupper() and len(tok) >= 3 and tok not in _KEEP_SHOUTING:
+            out.append(tok[:1].upper() + tok[1:].lower())
+        else:
+            out.append(tok)
+    return " ".join(out)
+
+
 def split_tag_tokens(content):
     parts = []
     start = 0
@@ -189,7 +210,11 @@ def split_tag_tokens(content):
     return tokens
 
 
-def parse_title(title):
+def parse_title(title, official_name=None):
+    # official_name (resolved by title ID, already cleaned): when known it
+    # corrects the parsed display name, adds a grouping alias under the
+    # official wording, and can supply the edition when the release title
+    # does not name one. Region/version/lang still come from the raw title.
     platform = ""
     rest = title.strip()
     m = re.match(r"^\[([^\]]+)\]\s*(.*)$", rest)
@@ -228,6 +253,17 @@ def parse_title(title):
         "notes": [],
         "extra": "",
     }
+    if official_name and official_name.strip():
+        official = deshout_words(official_name.strip())
+        info["name"] = official
+        key = norm_key(official)
+        if len(key) >= 3 and key not in aliases:
+            aliases.append(key)
+        if not info["edition"]:
+            for label, rx in EDITION_RES:
+                if rx.search(official):
+                    info["edition"] = label
+                    break
     brackets = re.findall(r"\[([^\]]*)\]", tail)
     last = tail.rfind("]")
     if last >= 0:
@@ -273,7 +309,7 @@ def version_key(v):
 
 
 def alias_groups():
-    path = os.path.join(COVER_DIR, "_aliases.json")
+    path = os.path.join(DATA_DIR, "_aliases.json")
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -296,10 +332,23 @@ def build_groups(entries, meta, manual):
         if ra != rb:
             parent[rb] = ra
 
-    parsed, owner = {}, {}
-    for iid, (title, _size) in entries.items():
-        parsed[iid] = parse_title(title)
+    parsed, owner, activity = {}, {}, {}
+
+    def _activity(value):
+        if isinstance(value, (list, tuple)) and len(value) > 2:
+            try:
+                return float(value[2])
+            except (TypeError, ValueError):
+                return 0.0
+        return 0.0
+
+    for iid, value in entries.items():
+        # The official name (when resolved) corrects the parsed name and
+        # adds an alias under the official wording, so releases whose raw
+        # titles are worded differently still group together.
+        parsed[iid] = parse_title(value[0], (meta.get(iid) or {}).get("official_name"))
         parent[iid] = iid
+        activity[iid] = _activity(value)
     for iid, p in parsed.items():
         keys = list(p["aliases"]) + [
             "cusa:" + c for c in meta.get(iid, {}).get("cusa", [])
@@ -321,10 +370,15 @@ def build_groups(entries, meta, manual):
         members.sort(key=lambda i: int(i) if i.isdigit() else 0, reverse=True)
         names = Counter(parsed[i]["name"] for i in members)
         top = max(names.items(), key=lambda kv: (kv[1], -len(kv[0])))[0]
+        official = [meta.get(i, {}).get("official_name") for i in members]
+        official = [deshout_words(o.strip()) for o in official if o and o.strip()]
+        if official:
+            top = Counter(official).most_common(1)[0][0]
         g = {
             "id": members[0],
             "name": top,
             "members": members,
+            "activity": max((activity.get(i, 0.0) for i in members), default=0.0),
             "platforms": sorted(
                 {parsed[i]["platform"] for i in members if parsed[i]["platform"]}
             ),
@@ -332,7 +386,10 @@ def build_groups(entries, meta, manual):
         groups.append(g)
         for i in members:
             gmap[i] = g
-    groups.sort(key=lambda g: int(g["id"]) if g["id"].isdigit() else 0, reverse=True)
+    groups.sort(
+        key=lambda g: (g["activity"], int(g["id"]) if g["id"].isdigit() else 0),
+        reverse=True,
+    )
     return groups, parsed, gmap
 
 

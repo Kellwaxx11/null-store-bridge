@@ -3,8 +3,8 @@
 import time
 from html import escape
 
-from core import PREFIX, SITES, load_index, store
-from views import page_html
+from .core import PREFIX, SITES, load_index, store
+from .views import page_html
 
 
 def _ago(ts):
@@ -18,13 +18,6 @@ def _ago(ts):
     if secs < 172800:
         return f"{secs // 3600} h ago"
     return f"{secs // 86400} days ago"
-
-
-def _auth_text(site, state):
-    if not site.get("cookies"):
-        return "no login needed"
-    ok = state.get("auth_ok")
-    return "OK" if ok is True else ("needs attention" if ok is False else "not checked yet")
 
 
 def _list(items):
@@ -53,7 +46,6 @@ def register_home(app):
                 f'<p class="info">{len(load_index(name))} games saved. '
                 f'Newest page refreshed {_ago(state.get("latest_at"))}. '
                 f'Archive scan is at page {int(state.get("deep_page", 2))}. '
-                f'Login: {_auth_text(site, state)}. '
                 f'<form method="post" action="{base}/refresh-now/" style="display:inline">'
                 f'<button type="submit">Refresh now</button></form></p>'
             )
@@ -66,9 +58,9 @@ def register_home(app):
         body.append(_list([
             (f"{PREFIX}/games/", "all sources combined, with a source filter"),
             (f"{PREFIX}/games/?source=rt", "combined page limited to one source (smaller pages)"),
+            (f"{PREFIX}/settings/", "settings: every environment variable, plus covers/titles cache buttons"),
             (f"{PREFIX}/status/", "refresh status as JSON"),
             (f"{PREFIX}/health/", "health check"),
-            (f"{PREFIX}/auth/", "RuTracker cookie settings"),
         ]))
         body.append("</main>")
         return page_html("".join(body), "NULL_store Bridge")

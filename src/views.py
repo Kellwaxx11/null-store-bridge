@@ -3,22 +3,26 @@
 import re
 from html import escape
 from flask import Response
-from titles import lang_label
-from core import store
-from core import PREFIX
-from core import SITES
-from nav import site_nav_html
+from .titles import deshout_words, lang_label
+from .core import PREFIX
+from .nav import site_nav_html
 
 CSS = """
 body{font-family:sans-serif;background:#111;color:#eee;margin:16px}
 a{color:#7cf;text-decoration:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
-article.card{background:#1c1c1c;border-radius:8px;padding:8px;overflow:hidden}
-article.card img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:6px;background:#222}
-.card-title{display:block;margin-top:6px;font-size:13px;line-height:1.3}
-.card-size{font-size:12px;color:#999}
-.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.chip{font-size:11px;background:#262626;border-radius:6px;padding:2px 6px;color:#bbb;line-height:1.4}
+article.card{background:#1c1c1c;border-radius:10px;padding:10px;overflow:hidden}
+article.card img{display:block;width:100%;max-width:100%;aspect-ratio:1/1;object-fit:contain;border-radius:6px;background:#1c1c1c}
+.card-title{display:block;margin-top:8px;font-size:18px;font-weight:700;line-height:1.25;color:#fff}
+.card-details{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}
+.card-fact{display:inline-block;background:#242424;border:1px solid #343434;color:#cfd8dc;
+  border-radius:999px;padding:2px 7px;font-size:11px;line-height:1.35}
+.card-version{color:#fff;font-weight:600}
+.card-size{display:inline-block;margin-top:8px;background:#242424;border:1px solid #343434;
+  color:#cfd8dc;border-radius:999px;padding:2px 7px;font-size:11px;line-height:1.35}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}
+.chip{font-size:11px;background:#2b2b2b;border:1px solid #3a3a3a;border-radius:999px;
+  padding:2px 8px;color:#ddd;line-height:1.4}
 .chip b{color:#8ab;font-weight:600;margin-right:4px}
 nav.pager{margin:18px 0;display:flex;gap:16px;align-items:center}
 .detail{max-width:720px;margin:0 auto;text-align:center}
@@ -54,9 +58,11 @@ form.pattern-form button{padding:8px 14px;border:0;border-radius:6px;background:
 .list{display:flex;flex-direction:column;gap:6px}
 .list article.card{display:flex;align-items:center;gap:12px;padding:6px 10px}
 .list article.card>a{display:flex;align-items:center;gap:12px;flex:1}
-.list article.card img{width:44px;height:58px;aspect-ratio:auto;flex:none}
-.list .card-title{margin:0;font-size:14px}
-.list .chips{margin-top:3px}
+.list article.card img{width:44px;height:44px;aspect-ratio:auto;flex:none}
+.list .card-title{margin:0;font-size:16px}
+.list .card-details{margin-top:4px}
+.list .chips{margin-top:4px}
+.list .card-size{margin-top:4px}
 .badge{background:#2d6cdf;color:#fff;border-radius:999px;padding:2px 9px;font-size:12px}
 .ghead{display:flex;gap:18px;align-items:flex-start;margin-bottom:10px}
 .ghead img{width:180px;border-radius:10px;background:#222}
@@ -71,6 +77,24 @@ table.chk form{display:flex;gap:6px;flex-wrap:wrap}
 table.chk select,table.chk input,table.chk button{background:#1c1c1c;color:#eee;border:1px solid #333;
   border-radius:6px;padding:4px 8px;font-size:13px}
 table.chk button{background:#2d6cdf;border:0;cursor:pointer}
+.set-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-bottom:18px}
+.set-field{background:#1c1c1c;border:1px solid #262626;border-radius:10px;padding:10px 12px;text-align:left}
+.set-field label{display:block;font-size:13px;color:#fff;margin-bottom:6px}
+.set-field input[type=text],.set-field input[type=number],.set-field input[type=password],
+.set-field select{width:100%;box-sizing:border-box;padding:7px 8px;background:#111;color:#eee;
+  border:1px solid #333;border-radius:6px;font-size:13px}
+.set-field input:disabled{color:#888}
+.set-help{font-size:12px;color:#9ab;line-height:1.35;margin:7px 0 4px}
+.set-meta{font-size:11px;color:#777;line-height:1.35;margin:0}
+.set-badge{display:inline-block;background:#6b4a10;color:#ffd58a;border-radius:999px;
+  padding:1px 7px;font-size:10px;margin-left:6px;vertical-align:middle}
+.set-clear{display:flex!important;gap:6px;align-items:center;margin-top:6px;font-size:12px;color:#ffb3b3}
+.set-notice{border-radius:8px;padding:9px 12px;font-size:13px;text-align:left}
+.set-notice.ok{background:#12351f;color:#9fe8b8}
+.set-notice.error{background:#3d1717;color:#ffb3b3}
+.set-cache-grid{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 22px}
+.set-btn{padding:9px 14px;border:0;border-radius:8px;background:#2d6cdf;color:#fff;cursor:pointer;font-weight:600}
+.set-danger-btn{padding:9px 14px;border:0;border-radius:8px;background:#7a2b2b;color:#fff;cursor:pointer;font-weight:600}
 """
 COPY_SCRIPT = """
 document.querySelectorAll('button.copy').forEach(function(b){
@@ -126,41 +150,14 @@ fetch('magnet/').then(function(r){ return r.json(); }).then(function(d){
 
 def page_html(body, title="Catalogue", script=""):
     tail = f"<script>{script}</script>" if script else ""
-    warning = auth_warning_html()
     return Response(
         "<!doctype html><html><head><meta charset=utf-8>"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><style>{CSS}"
-        "nav.auth-nav{max-width:1180px;margin:12px auto;text-align:right;font-size:14px}"
-        "nav.auth-nav a,.auth-warning a{color:#8ed8ac}"
-        ".auth-warning{max-width:1180px;margin:12px auto;padding:12px 16px;border:1px solid #9a6b26;"
-        "border-radius:8px;background:#382b17;color:#ffe1a0}"
-        ".auth-card{max-width:720px;margin:6vh auto;padding:clamp(20px,5vw,42px);background:#171a18;"
-        "border:1px solid #383e3a;border-radius:16px;color:#e9ecea}"
-        ".auth-card h1{margin-top:0}.auth-card label{display:block;margin:18px 0;color:#c7cfca}"
-        ".auth-card input{box-sizing:border-box;width:100%;margin-top:8px;padding:14px;border:1px solid #59615b;"
-        "border-radius:8px;background:#0d100e;color:#fff;font-size:16px}"
-        ".auth-card button{padding:14px 20px;border:0;border-radius:8px;background:#2c7;color:#072414;"
-        "font-size:16px;font-weight:700;cursor:pointer}.auth-status{padding:12px;border-radius:8px}"
-        ".auth-status.ok{background:#193627;color:#a8e8bd}.auth-status.error{background:#482322;color:#ffc1b8}"
-        ".auth-status.info{background:#252b28;color:#c7cfca}.auth-help{font-size:13px;color:#aab3ad;line-height:1.55}"
-        "@media(max-width:760px){.auth-warning,nav.auth-nav{margin:10px 14px}.auth-card{margin:14px;border-radius:12px}}"
         "</style></head>"
-        f"<body>{site_nav_html()}{warning}{body}{tail}</body></html>",
+        f"<body>{site_nav_html()}{body}{tail}</body></html>",
         mimetype="text/html",
     )
-
-
-def auth_warning_html():
-    attention = [
-        site.get("label", name)
-        for name, site in SITES.items()
-        if site.get("cookies") and store.get_state(name).get("auth_ok") is False
-    ]
-    if not attention:
-        return ""
-    return ('<aside class="auth-warning"><b>Source authentication needs attention:</b> '
-            f'{escape(", ".join(attention))}. <a href="{PREFIX}/auth/">Update cookies</a></aside>')
 
 
 def games_url(name, page):
@@ -240,11 +237,16 @@ def clean_card(name, iid, p, size, has_cover, href=None, cover_id=None, extra=No
             f'Version <span class="card-version">{escape(p["version"])}</span>'
         )
     title_details = (
-        f'<span class="card-details"> · {" · ".join(details)}</span>'
+        '<span class="card-details">'
+        + "".join(f'<span class="card-fact">{d}</span>' for d in details)
+        + "</span>"
         if details else ""
     )
     size_html = f'<span class="card-size">{escape(size)}</span>' if size else ""
     source_meta = source_meta or {}
+    # Official name (orbispatches/Sony, resolved by title ID) when known;
+    # this is the text NULL_store reads as the game title.
+    display_title = deshout_words((source_meta.get("official_name") or "").strip()) or p.get("name", "")
     release = {
         "platform": p.get("platform", ""),
         "edition": p.get("edition", ""),
@@ -263,7 +265,7 @@ def clean_card(name, iid, p, size, has_cover, href=None, cover_id=None, extra=No
     )
     return (
         f'<article class="card" {attrs}><a href="{target}">{img}'
-        f'<span class="card-title">{escape(p["name"])}</span>{title_details}'
-        f"{chips_html(chips)}</a>{size_html}</article>"
+        f'<span class="card-title">{escape(display_title)}</span>{title_details}'
+        f"{chips_html(chips)}{size_html}</a></article>"
     )
 

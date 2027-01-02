@@ -5,8 +5,8 @@ from urllib.parse import urlencode
 
 from flask import redirect, request
 
-import core
-from core import PREFIX
+from . import core
+from .core import PREFIX
 
 
 def register_unify(app):
