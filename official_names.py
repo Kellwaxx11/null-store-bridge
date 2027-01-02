@@ -7,12 +7,15 @@ does not name the title, it asks Sony's store API
 (titlecontainer/<country>/<lang>/999/<TITLEID>_00, whose outer JSON
 object carries the product "name"). The bridge mirrors that here so
 cards it serves to the PS4 (and browsers) already carry the clean
-official name instead of the release-title brackets.
+official name instead of the release-title brackets. As a last resort
+it also consults the andshrew/PlayStation-Titles list on GitHub
+(PS4_Titles.tsv), cached on disk and refetched weekly.
 
 Names are cached per title ID under COVER_DIR/official/<TITLEID>.txt
-(an empty file means "asked, no Latin name known"). A name is only
-cached as missing when a source actually answered; when every fetch
-fails, nothing is cached and the next enrichment retries.
+(an empty file means "asked, no Latin name known"; a later GitHub-list
+hit can still supersede it). A name is only cached as missing when a
+source actually answered; when every fetch fails, nothing is cached
+and the next enrichment retries.
 """
 
 import html as html_mod
@@ -20,6 +23,7 @@ import json
 import os
 import re
 import threading
+import time
 import unicodedata
 
 from config import COVER_DIR
@@ -33,6 +37,15 @@ SONY_API = (
 # A title ID belongs to one region; ask the European store first, then
 # the others (NULL_store-PS4 tries its regions in a similar order).
 SONY_REGIONS = ["GB/en", "US/en", "BR/pt", "HK/en", "JP/ja"]
+# Last-resort name list, consulted only when orbispatches and the Sony
+# store both have no Latin name: andshrew/PlayStation-Titles (MIT),
+# PS4_Titles.tsv with columns titleId (CUSAxxxxx_00), conceptId,
+# name, contentId, region, ...
+GITHUB_TSV_URL = (
+    "https://raw.githubusercontent.com/andshrew/"
+    "PlayStation-Titles/main/PS4_Titles.tsv"
+)
+GITHUB_CACHE_NAME = "github-PS4_Titles.tsv"
 OFFICIAL_DIR = os.path.join(COVER_DIR, "official")
 CUSA_RE = re.compile(r"^CUSA\d{5}$")
 LOCK = threading.Lock()
@@ -144,6 +157,139 @@ def _store_name(title_id, name):
             LOG.debug("official name cache write for %s failed: %s", title_id, exc)
 
 
+_KEEP_UPPER = {
+    "NBA", "NHL", "MLB", "NFL", "FIFA", "UFC", "VR", "TV", "HD", "3D",
+    "PS4", "PS5", "RPG", "FPS",
+    "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII",
+}
+
+
+def _fix_shouting(name):
+    """Title-case an ALL-CAPS fallback name ("THE PLAYROOM" -> "The
+    Playroom"), keeping known acronyms upper-case ("NBA 2K14")."""
+    if not name or name != name.upper():
+        return name
+    out = []
+    for tok in name.split(" "):
+        if not tok or tok in _KEEP_UPPER or tok[0].isdigit():
+            out.append(tok)
+        else:
+            out.append(tok[:1].upper() + tok[1:].lower())
+    return " ".join(out)
+
+
+def parse_github_tsv(text):
+    """{CUSAxxxxx: name} from andshrew's PS4_Titles.tsv content."""
+    names = {}
+    lines = (text or "").splitlines()
+    id_col, name_col = 0, 2
+    if lines:
+        header = [c.strip().lower() for c in lines[0].split("\t")]
+        if "titleid" in header and "name" in header:
+            id_col, name_col = header.index("titleid"), header.index("name")
+            lines = lines[1:]
+    for line in lines:
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) <= max(id_col, name_col):
+            continue
+        m = re.match(r"^(CUSA\d{5})(?:_\d+)?$", parts[id_col].strip())
+        if not m or m.group(1) in names:
+            continue
+        usable = _usable(parts[name_col].strip())
+        if usable:
+            names[m.group(1)] = _fix_shouting(usable)
+    return names
+
+
+def _github_ttl():
+    try:
+        return float(os.environ.get("OFFICIAL_GITHUB_TTL_DAYS", "7")) * 86400
+    except ValueError:
+        return 7 * 86400
+
+
+def _github_cache_path():
+    return os.path.join(OFFICIAL_DIR, GITHUB_CACHE_NAME)
+
+
+_GH_MEMO = {}
+
+
+def _github_names(fetch_text=None, network=True):
+    """Parsed GitHub TSV {cusa: name}, or None when unavailable.
+
+    The raw TSV is cached on disk and refetched once it is older than
+    OFFICIAL_GITHUB_TTL_DAYS (default 7); a failed refetch falls back
+    to the stale file. With network=False only the disk copy is used.
+    """
+    path = _github_cache_path()
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = None
+    if mtime is not None and _GH_MEMO.get("mtime") == mtime \
+            and _GH_MEMO.get("names") is not None:
+        return _GH_MEMO["names"]
+    fresh = mtime is not None and time.time() - mtime <= _github_ttl()
+    if mtime is not None and (fresh or not network):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                names = parse_github_tsv(fh.read())
+        except OSError:
+            names = None
+        if names is not None:
+            _GH_MEMO.update(mtime=mtime, names=names)
+            return names
+        if not network:
+            return None
+    if not network:
+        return None
+    text = (fetch_text or _fetch_text)(GITHUB_TSV_URL)
+    if text:
+        with LOCK:
+            try:
+                os.makedirs(OFFICIAL_DIR, exist_ok=True)
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.replace(tmp, path)
+            except OSError as exc:
+                LOG.debug("github titles cache write failed: %s", exc)
+        names = parse_github_tsv(text)
+        try:
+            _GH_MEMO.update(mtime=os.path.getmtime(path), names=names)
+        except OSError:
+            _GH_MEMO.update(mtime=None, names=names)
+        return names
+    if mtime is not None:  # refetch failed: keep using the stale copy
+        try:
+            with open(path, encoding="utf-8") as fh:
+                names = parse_github_tsv(fh.read())
+            _GH_MEMO.update(mtime=mtime, names=names)
+            return names
+        except OSError:
+            pass
+    return None
+
+
+def github_name_for(title_id, fetch_text=None):
+    """Name from the GitHub list (network allowed), "" when absent."""
+    if os.environ.get("OFFICIAL_GITHUB_NAMES", "1") == "0":
+        return ""
+    names = _github_names(fetch_text=fetch_text)
+    return (names or {}).get(title_id, "")
+
+
+def github_cached_name(title_id):
+    """Name from the on-disk GitHub copy only (no network)."""
+    if os.environ.get("OFFICIAL_GITHUB_NAMES", "1") == "0":
+        return ""
+    names = _github_names(network=False)
+    return (names or {}).get(title_id, "")
+
+
 def resolve_name(title_id, fetch_text=None):
     """Official name for a title ID, asking orbispatches.com first and
     then Sony's store API. "" when unknown (or when nothing answered,
@@ -151,8 +297,14 @@ def resolve_name(title_id, fetch_text=None):
     if not enabled() or not CUSA_RE.match(title_id or ""):
         return ""
     known, name = cached_name(title_id)
-    if known:
+    if known and name:
         return name
+    if known:
+        # Asked before with no name: the GitHub list may still have it.
+        found = github_cached_name(title_id)
+        if found:
+            _store_name(title_id, found)
+        return found
     fetch_text = fetch_text or _fetch_text
     answered = False
     page = fetch_text(ORBIS_BASE + title_id)
@@ -171,6 +323,11 @@ def resolve_name(title_id, fetch_text=None):
         if name:
             _store_name(title_id, name)
             return name
+    # Fallback: the GitHub title list (andshrew/PlayStation-Titles).
+    found = github_name_for(title_id, fetch_text=fetch_text)
+    if found:
+        _store_name(title_id, found)
+        return found
     if answered:
         _store_name(title_id, "")
     return ""

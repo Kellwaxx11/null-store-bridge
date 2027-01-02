@@ -193,6 +193,29 @@ def test_schedule_items_enqueues_official_name_for_known_cusa(monkeypatch, tmp_p
     assert store.claim_job() is None
 
 
+def test_schedule_items_enqueues_official_when_github_list_has_name(monkeypatch, tmp_path):
+    import official_names
+
+    store = BridgeStore(str(tmp_path))
+    patch_everywhere(monkeypatch, "store", store)
+    patch_everywhere(monkeypatch, "COVER_DIR", str(tmp_path))
+    monkeypatch.setattr(official_names, "OFFICIAL_DIR", str(tmp_path / "official"))
+    store.save_meta("example", "333", {}, ["CUSA02010"], "", "")
+    # Previously asked everywhere with no name...
+    official_names._store_name("CUSA02010", "")
+    # ...but the cached GitHub list names it now.
+    directory = tmp_path / "official"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / official_names.GITHUB_CACHE_NAME).write_text(
+        "titleId\tconceptId\tname\nCUSA02010_00\t1\tDying Light\n", encoding="utf-8")
+    config = {"enrichment_batch": 10, "topic_seconds": 86400, "cover_seconds": 86400}
+
+    refresh_worker.schedule_items("example", {}, [("333", "Game", "1 GB")], config)
+
+    job = store.claim_job()
+    assert job is not None and job["kind"] == "official" and job["iid"] == "333"
+
+
 def test_run_job_official_kind_resolves_name(monkeypatch, tmp_path):
     store = BridgeStore(str(tmp_path))
     patch_everywhere(monkeypatch, "store", store)

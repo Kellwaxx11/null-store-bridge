@@ -48,7 +48,8 @@ def schedule_items(name, site, items, config):
         cusas = saved.get("cusa") or []
         if (official_names.enabled() and cusas and not saved.get("official_name")
                 and officials < config["enrichment_batch"]
-                and any(not official_names.cached_name(c)[0] for c in cusas)
+                and any(not official_names.cached_name(c)[0]
+                        or official_names.github_cached_name(c) for c in cusas)
                 and not core.store.job_exists(name, iid, "official")):
             core.store.enqueue(name, iid, "official")
             officials += 1

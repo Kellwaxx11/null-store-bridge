@@ -159,3 +159,96 @@ def test_clean_card_uses_official_name_when_known():
     plain = views.clean_card("rt", "1", p, "108 GB", False,
                              source_meta={"cusa": ["CUSA24769"]})
     assert '<span class="card-title">Gran Turismo Seven</span>' in plain
+
+
+GITHUB_TSV = (
+    "titleId\tconceptId\tname\tcontentId\tregion\n"
+    "CUSA00001_00\t1\tTHE PLAYROOM\tX\tIP\n"
+    "CUSA00007_00\t2\tNBA 2K14\tX\tUP\n"
+    "CUSA02010_00\t3\tDying Light\tX\tEP\n"
+    "CUSA00003_00\t4\tDRIVECLUB™\tX\tEP\n"
+    "CUSA00009_00\t5\tРусская Игра\tX\tEP\n"
+)
+
+
+def test_parse_github_tsv_maps_cusa_and_fixes_shouting():
+    names = official_names.parse_github_tsv(GITHUB_TSV)
+    assert names["CUSA00001"] == "The Playroom"
+    assert names["CUSA00007"] == "NBA 2K14"
+    assert names["CUSA02010"] == "Dying Light"
+    assert names["CUSA00003"] == "Driveclub"
+    assert "CUSA00009" not in names  # non-Latin names are skipped
+
+
+def _write_github_cache(tmp_path, text=GITHUB_TSV, age_days=0):
+    import os
+    import time
+
+    directory = tmp_path / "official"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / official_names.GITHUB_CACHE_NAME
+    path.write_text(text, encoding="utf-8")
+    if age_days:
+        when = time.time() - age_days * 86400
+        os.utime(path, (when, when))
+    return path
+
+
+def test_resolve_name_falls_back_to_github_list(monkeypatch, tmp_path):
+    _resolve_setup(monkeypatch, tmp_path)
+    calls = {"github": 0}
+
+    def fake(url):
+        if "orbispatches" in url:
+            return "<html></html>"
+        if "playstation" in url:
+            return "{}"
+        calls["github"] += 1
+        return GITHUB_TSV
+
+    assert official_names.resolve_name("CUSA00007", fetch_text=fake) == "NBA 2K14"
+    assert calls["github"] == 1
+    # The TSV is cached on disk: another title needs no second fetch.
+    assert official_names.resolve_name("CUSA02010", fetch_text=fake) == "Dying Light"
+    assert calls["github"] == 1
+
+
+def test_resolve_name_github_unavailable_still_caches_negative(monkeypatch, tmp_path):
+    _resolve_setup(monkeypatch, tmp_path)
+
+    def fake(url):
+        if "raw.githubusercontent" in url:
+            return None
+        return "<html></html>" if "orbispatches" in url else "{}"
+
+    assert official_names.resolve_name("CUSA00001", fetch_text=fake) == ""
+    assert official_names.cached_name("CUSA00001") == (True, "")
+
+
+def test_resolve_name_stale_github_cache_is_refetched(monkeypatch, tmp_path):
+    _resolve_setup(monkeypatch, tmp_path)
+    _write_github_cache(tmp_path, age_days=8)
+    calls = {"github": 0}
+
+    def fake(url):
+        if "orbispatches" in url:
+            return "<html></html>"
+        if "playstation" in url:
+            return "{}"
+        calls["github"] += 1
+        return GITHUB_TSV
+
+    assert official_names.resolve_name("CUSA00001", fetch_text=fake) == "The Playroom"
+    assert calls["github"] == 1
+
+
+def test_resolve_name_negative_cache_superseded_by_github_list(monkeypatch, tmp_path):
+    _resolve_setup(monkeypatch, tmp_path)
+    official_names._store_name("CUSA02010", "")
+    _write_github_cache(tmp_path)
+
+    def forbidden(_url):
+        raise AssertionError("network must not be used")
+
+    assert official_names.resolve_name("CUSA02010", fetch_text=forbidden) == "Dying Light"
+    assert official_names.cached_name("CUSA02010") == (True, "Dying Light")
