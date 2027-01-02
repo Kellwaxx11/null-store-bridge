@@ -221,7 +221,7 @@ def all_games(page=1):
     cards = []
     for _, name, iid, title, size, source_meta, _act in chunk:
         site = SITES[name]
-        parsed = parse_title(title)
+        parsed = parse_title(title, (source_meta or {}).get("official_name"))
         card = clean_card(name, iid, parsed, size, bool(site.get("cover")), source_meta=source_meta)
         label = escape(site.get("label", name))
         card = card.replace("</article>", f'<span class="chip source-chip">{label}</span></article>')
@@ -364,8 +364,9 @@ def games(name, page=1):
             has_next = bool(items)
             info = f"Page {page} · {len(items)} posts"
         for iid, title, size in items:
-            parts.append(clean_card(name, iid, parse_title(title), size, has_cover,
-                                    source_meta=source_meta.get(iid, {})))
+            parts.append(clean_card(name, iid, parse_title(
+                title, (source_meta.get(iid) or {}).get("official_name")), size, has_cover,
+                source_meta=source_meta.get(iid, {})))
     info += live_note
 
     bar = (

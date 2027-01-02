@@ -161,6 +161,38 @@ def test_clean_card_uses_official_name_when_known():
     assert '<span class="card-title">Gran Turismo Seven</span>' in plain
 
 
+def test_parse_title_uses_official_name_for_name_and_alias():
+    parsed = parse_title("[PS4] Pro Evolution Soccer 2020 [EUR] [Multi+RUS] [1.01]",
+                         "eFootball PES 2020")
+    assert parsed["name"] == "eFootball PES 2020"
+    assert "efootball pes 2020" in parsed["aliases"]
+    # Bracket facts still come from the raw release title.
+    assert parsed["region"] == ["EUR"]
+    assert parsed["version"] == "1.01"
+
+
+def test_parse_title_official_name_supplies_missing_edition():
+    parsed = parse_title("[PS4] Some Game [USA]", "Some Game Definitive Edition")
+    assert parsed["name"] == "Some Game Definitive Edition"
+    assert parsed["edition"] == "Definitive Edition"
+
+
+def test_build_groups_unions_by_official_name_alias():
+    entries = {
+        "1": ["[PS4] Pro Evolution Soccer 2020 [EUR] [1.01]", "30 GB", 0.0],
+        "2": ["[PS4] eFootball PES 2020 [USA] [2.00]", "31 GB", 0.0],
+    }
+    meta = {
+        "1": {"cusa": ["CUSA11111"], "official_name": "eFootball PES 2020"},
+        "2": {"cusa": ["CUSA22222"], "official_name": "eFootball PES 2020"},
+    }
+    groups, parsed, _gmap = build_groups(entries, meta, [])
+    assert len(groups) == 1
+    assert groups[0]["name"] == "eFootball PES 2020"
+    assert parsed["1"]["name"] == "eFootball PES 2020"
+    assert set(groups[0]["members"]) == {"1", "2"}
+
+
 GITHUB_TSV = (
     "titleId\tconceptId\tname\tcontentId\tregion\n"
     "CUSA00001_00\t1\tTHE PLAYROOM\tX\tIP\n"

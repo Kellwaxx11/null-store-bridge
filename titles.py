@@ -189,7 +189,11 @@ def split_tag_tokens(content):
     return tokens
 
 
-def parse_title(title):
+def parse_title(title, official_name=None):
+    # official_name (resolved by title ID, already cleaned): when known it
+    # corrects the parsed display name, adds a grouping alias under the
+    # official wording, and can supply the edition when the release title
+    # does not name one. Region/version/lang still come from the raw title.
     platform = ""
     rest = title.strip()
     m = re.match(r"^\[([^\]]+)\]\s*(.*)$", rest)
@@ -228,6 +232,17 @@ def parse_title(title):
         "notes": [],
         "extra": "",
     }
+    if official_name and official_name.strip():
+        official = official_name.strip()
+        info["name"] = official
+        key = norm_key(official)
+        if len(key) >= 3 and key not in aliases:
+            aliases.append(key)
+        if not info["edition"]:
+            for label, rx in EDITION_RES:
+                if rx.search(official):
+                    info["edition"] = label
+                    break
     brackets = re.findall(r"\[([^\]]*)\]", tail)
     last = tail.rfind("]")
     if last >= 0:
@@ -307,7 +322,10 @@ def build_groups(entries, meta, manual):
         return 0.0
 
     for iid, value in entries.items():
-        parsed[iid] = parse_title(value[0])
+        # The official name (when resolved) corrects the parsed name and
+        # adds an alias under the official wording, so releases whose raw
+        # titles are worded differently still group together.
+        parsed[iid] = parse_title(value[0], (meta.get(iid) or {}).get("official_name"))
         parent[iid] = iid
         activity[iid] = _activity(value)
     for iid, p in parsed.items():
