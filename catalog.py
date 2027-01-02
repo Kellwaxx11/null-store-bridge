@@ -1,6 +1,5 @@
 """Catalogue listing, live search and release grouping."""
 
-import os
 import re
 import time
 import threading
@@ -20,10 +19,11 @@ from core import load_meta
 from media import cover_base
 from media import cover_file
 from media import official_cover_state
+import runtime_settings
 
 TTL = 600
-LIVE_SEARCH = os.environ.get("LIVE_SEARCH", "0") != "0"
-LIVE_MIN_INTERVAL = float(os.environ.get("LIVE_MIN_INTERVAL", "6"))
+LIVE_SEARCH = runtime_settings.get_bool("LIVE_SEARCH", False)
+LIVE_MIN_INTERVAL = runtime_settings.get_float("LIVE_MIN_INTERVAL", 6)
 LIVE_TTL = 3600
 SIZE_RE = re.compile(r"(\d[\d.,]*\s*[KMGT]?B)", re.I)
 patterns_lock = threading.Lock()
@@ -40,6 +40,13 @@ def refresh_parser():
             apply_patterns()
             GROUP_CACHE.clear()
             LAST_UNKNOWN.clear()
+
+
+def invalidate_group_cache():
+    """Drop cached release groups (titles cache maintenance)."""
+    with group_lock:
+        GROUP_CACHE.clear()
+        LAST_UNKNOWN.clear()
 
 
 def parse_listing_detailed(site, upstream_page):
@@ -212,7 +219,7 @@ def _iid_num(iid):
     return int(iid) if str(iid).isdigit() else 0
 
 
-CATALOG_ONLY = os.environ.get("CATALOG_ONLY", "1") != "0"
+CATALOG_ONLY = runtime_settings.get_bool("CATALOG_ONLY", True)
 
 
 def from_index(name, site, page):

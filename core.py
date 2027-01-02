@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from config import COVER_DIR
+import runtime_settings
 from flask import abort
 from storage import BridgeStore
 from upstream import UpstreamError, UpstreamFetcher
@@ -26,7 +27,7 @@ class _BoundedDict(dict):
         super().__setitem__(key, value)
 
 
-UPSTREAM = UpstreamFetcher(int(os.environ.get("UPSTREAM_CONCURRENCY", "2")))
+UPSTREAM = UpstreamFetcher(runtime_settings.get_int("UPSTREAM_CONCURRENCY", 2))
 store = BridgeStore(COVER_DIR)
 cache = _BoundedDict(512)
 TOPIC_PAGES = OrderedDict()
@@ -65,20 +66,34 @@ def load_meta(name):
 def get_meta(name, iid):
     return store.get_meta(name, iid)
 PREFIX = ""
-CONFIG_PATH = os.environ.get("SITES_FILE", "sites.json")
-CUSTOM_SITES_PATH = os.environ.get("CUSTOM_SITES_FILE", os.path.join(COVER_DIR, "_sites.json"))
+CONFIG_PATH = runtime_settings.get_str("SITES_FILE", "sites.json") or "sites.json"
+CUSTOM_SITES_PATH = (
+    runtime_settings.get_str("CUSTOM_SITES_FILE", os.path.join(COVER_DIR, "_sites.json"))
+    or os.path.join(COVER_DIR, "_sites.json")
+)
 ID_OK = re.compile(r"[A-Za-z0-9_-]+")
 
 
+def _sites_file():
+    return runtime_settings.get_str("SITES_FILE", CONFIG_PATH) or CONFIG_PATH
+
+
+def _custom_sites_file():
+    return (
+        runtime_settings.get_str("CUSTOM_SITES_FILE", CUSTOM_SITES_PATH)
+        or CUSTOM_SITES_PATH
+    )
+
+
 def load_base_sites():
-    with open(CONFIG_PATH, encoding="utf-8") as f:
+    with open(_sites_file(), encoding="utf-8") as f:
         data = json.load(f)
     return data if isinstance(data, dict) else {}
 
 
 def load_custom_sites():
     try:
-        with open(CUSTOM_SITES_PATH, encoding="utf-8") as f:
+        with open(_custom_sites_file(), encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
@@ -86,11 +101,12 @@ def load_custom_sites():
 
 
 def save_custom_sites(data):
-    os.makedirs(os.path.dirname(CUSTOM_SITES_PATH) or ".", exist_ok=True)
-    tmp = CUSTOM_SITES_PATH + ".tmp"
+    path = _custom_sites_file()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CUSTOM_SITES_PATH)
+    os.replace(tmp, path)
 
 
 def reload_sites():

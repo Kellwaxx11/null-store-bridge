@@ -22,10 +22,11 @@ from core import topic_page
 from core import SITES
 from core import ID_OK
 from official_names import ORBIS_BASE, SONY_API, SONY_REGIONS
+import runtime_settings
 
 MAX_IMG_BYTES = 5 * 1024 * 1024
-COVER_MAX_AGE = float(os.environ.get("COVER_MAX_AGE_DAYS", "30")) * 86400
-NONE_RETRY = float(os.environ.get("NONE_RETRY_DAYS", "7")) * 86400
+COVER_MAX_AGE = runtime_settings.get_float("COVER_MAX_AGE_DAYS", 30) * 86400
+NONE_RETRY = runtime_settings.get_float("NONE_RETRY_DAYS", 7) * 86400
 EXT_BY_MIME = {
     "image/jpeg": "jpg",
     "image/jpg": "jpg",
@@ -40,7 +41,7 @@ IMG_HEADERS = {
     "Sec-Fetch-Site": "cross-site",
 }
 TORRENT_DIR = os.path.join(COVER_DIR, "torrents")
-TORRENT_CACHE_SECONDS = float(os.environ.get("TORRENT_CACHE_DAYS", "30")) * 86400
+TORRENT_CACHE_SECONDS = runtime_settings.get_float("TORRENT_CACHE_DAYS", 30) * 86400
 MAGNET_MISS = {}
 MAGNET_TTL = 3600
 MAGNET_CACHE = {}
@@ -206,7 +207,7 @@ def resolve_torrent(name, site, iid):
         uri = _cached_topic_magnet(name, site, iid)
         if not uri:
             raise RuntimeError("no magnet link found on topic page")
-        timeout = float(site.get("magnet_timeout") or os.environ.get("MAGNET_RESOLVE_TIMEOUT", "15"))
+        timeout = float(site.get("magnet_timeout") or runtime_settings.get_float("MAGNET_RESOLVE_TIMEOUT", 15))
         data = magnet_lib.resolve_magnet(uri, timeout=timeout)
         if not data.startswith(b"d"):
             raise RuntimeError("magnet resolved to invalid torrent metadata")
@@ -260,6 +261,42 @@ def cover_file(base):
             continue
         return path
     return None
+
+
+def _remove_files(paths):
+    removed = 0
+    for path in paths:
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def clear_official_cover_cache():
+    """Delete cached per-CUSA official icons and their none/retry marks,
+    keeping the topic slots (website images stay on screen). Returns the
+    number of files removed."""
+    directory = _official_covers_dir()
+    removed = 0
+    if os.path.isdir(directory):
+        for entry in sorted(os.listdir(directory)):
+            removed += _remove_files([os.path.join(directory, entry)])
+    return removed
+
+
+def clear_cover_cache():
+    """Delete every cached cover: per-topic slots (images and .none
+    marks) for all configured sources plus the per-CUSA official icon
+    cache. Returns (topic_files_removed, official_files_removed)."""
+    topic_removed = 0
+    for name in list(SITES):
+        pattern = os.path.join(COVER_DIR, f"{name}_*")
+        for path in sorted(glob.glob(pattern)):
+            topic_removed += _remove_files([path])
+    return topic_removed, clear_official_cover_cache()
 
 
 def mime_of(r):
@@ -343,7 +380,7 @@ def postpone(path):
 
 
 def official_covers_enabled():
-    return os.environ.get("OFFICIAL_COVERS", "1") != "0"
+    return runtime_settings.get_bool("OFFICIAL_COVERS", True)
 
 
 def _official_covers_dir():

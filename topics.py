@@ -7,9 +7,10 @@ from curl_cffi import requests as cr
 from config import COVER_DIR
 from titles import parse_title
 import official_names
+import runtime_settings
 from core import LOG, cache, get_meta, load_index, load_meta, store, topic_page
 
-TOPIC_REFRESH_SECONDS = float(os.environ.get("TOPIC_REFRESH_DAYS", "7")) * 86400
+TOPIC_REFRESH_SECONDS = runtime_settings.get_float("TOPIC_REFRESH_DAYS", 7) * 86400
 LABELS = {
     "год выпуска": "Release year",
     "вид раздачи": "Release type",
@@ -141,19 +142,26 @@ def save_meta(name, iid, fields, flush=True, desc=None, topic_title=None):
 
 def resolve_official_name(name, iid):
     """Resolve and store the official (orbispatches/Sony) name for the
-    topic's title IDs. Returns the name, or "" when none is known."""
+    topic's title IDs. Returns the name, or "" when none is known.
+
+    A stored name is trusted while its per-CUSA cache file exists. When
+    the name cache was cleared for an "update titles" refresh (files
+    gone, stored names kept for display), re-resolve and overwrite the
+    stored name only when a source actually answers with one."""
     if not official_names.enabled():
         return ""
     meta = get_meta(name, iid) or {}
-    if meta.get("official_name"):
-        return meta["official_name"]
     cusas = meta.get("cusa") or []
     if not cusas:
         return ""
+    stored = meta.get("official_name") or ""
+    if stored and any(official_names.cached_name(c)[0] for c in cusas):
+        return stored
     found = official_names.resolve_for(cusas)
     if found:
         store.save_meta(name, iid, {}, list(cusas), "", "", official_name=found)
-    return found
+        return found
+    return stored
 
 
 def ensure_meta(name, site, iid, flush=True, force=False):
@@ -282,7 +290,7 @@ def tr_known(value):
 
 
 def mt(text, source="ru", target="en", only_cached=False):
-    base = os.environ.get("TRANSLATE_URL", "").rstrip("/")
+    base = runtime_settings.get_str("TRANSLATE_URL", "").rstrip("/")
     text = text.strip()
     if not base or not text:
         return None
@@ -294,8 +302,9 @@ def mt(text, source="ru", target="en", only_cached=False):
     if only_cached:
         return None
     payload = {"q": text, "source": source, "target": target, "format": "text"}
-    if os.environ.get("TRANSLATE_KEY"):
-        payload["api_key"] = os.environ["TRANSLATE_KEY"]
+    translate_key = runtime_settings.get_str("TRANSLATE_KEY", "")
+    if translate_key:
+        payload["api_key"] = translate_key
     r = cr.post(base + "/translate", json=payload, timeout=90)
     if r.status_code != 200:
         raise RuntimeError(f"translate returned {r.status_code}")
@@ -314,7 +323,7 @@ def translated_topic(info, name, iid, site=None, only_cached=False):
     desc = info.get("desc", "")
     translated_fields = {}
     translated = False
-    if not os.environ.get("TRANSLATE_URL"):
+    if not runtime_settings.get_str("TRANSLATE_URL", ""):
         return desc, translated_fields, translated
     translation = (site or {}).get("translation") or {}
     source_language = translation.get("source", "ru")
@@ -339,9 +348,9 @@ def translated_topic(info, name, iid, site=None, only_cached=False):
 
 def translated_topic_waiting(info, name, iid, site=None):
     """Cached translation if present; otherwise translate now, waiting a few seconds at most."""
-    wait = float(os.environ.get("TRANSLATE_WAIT_SECONDS", "6"))
+    wait = runtime_settings.get_float("TRANSLATE_WAIT_SECONDS", 6)
     cached = translated_topic(info, name, iid, site, only_cached=True)
-    if wait <= 0 or not os.environ.get("TRANSLATE_URL"):
+    if wait <= 0 or not runtime_settings.get_str("TRANSLATE_URL", ""):
         warm_translation(info, name, iid, site)
         return cached
     key = (name, iid)

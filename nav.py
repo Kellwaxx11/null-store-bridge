@@ -41,6 +41,7 @@ def site_nav_html():
         parts.append(_link(f"{base}/games/?group=1", site.get("label", name), path.startswith(f"{base}/")))
     right = [
         _link(f"{PREFIX}/sites/", "Sites", path.startswith(f"{PREFIX}/sites")),
+        _link(f"{PREFIX}/settings/", "Settings", path.startswith(f"{PREFIX}/settings")),
         _link(f"{PREFIX}/status/", "Status", path.startswith(f"{PREFIX}/status")),
     ]
     parts.append('<span class="tb-right">' + "".join(right) + "</span>")

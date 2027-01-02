@@ -11,18 +11,20 @@ import catalog
 import core
 import media
 import official_names
+import runtime_settings
 import topics as topics_mod
 
 LOG = logging.getLogger("null_store.refresh")
 STOP = threading.Event()
-POLL_SECONDS = max(5, int(os.environ.get("AUTO_FETCH_POLL_SECONDS", "15")))
-MAX_JOBS_PER_POLL = max(1, int(os.environ.get("AUTO_FETCH_JOBS_PER_POLL", "4")))
+POLL_SECONDS = max(5, runtime_settings.get_int("AUTO_FETCH_POLL_SECONDS", 15))
+MAX_JOBS_PER_POLL = max(1, runtime_settings.get_int("AUTO_FETCH_JOBS_PER_POLL", 4))
+_SITES_SIG = {"value": None}
 
 
 def settings(site):
     value = site.get("auto_fetch") or {}
     return {
-        "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and value.get("enabled", True),
+        "enabled": runtime_settings.get_bool("AUTO_FETCH_ENABLED", True) and value.get("enabled", True),
         "latest_seconds": max(300, int(value.get("latest_interval_seconds", 1800))),
         "archive_seconds": max(60, int(value.get("archive_interval_seconds", 600))),
         "max_pages": max(1, min(500, int(value.get("max_pages", 20)))),
@@ -174,13 +176,45 @@ def process_jobs():
         list(pool.map(run_job, due))
 
 
+def _sites_signature():
+    sig = []
+    for path in (core.CONFIG_PATH, core.CUSTOM_SITES_PATH):
+        try:
+            st = os.stat(path)
+            sig.append((path, st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((path, None, None))
+    return tuple(sig)
+
+
+def _reload_sites_if_changed():
+    """Pick up SITES_FILE / custom-sites changes made on the settings
+    page without restarting the worker."""
+    sig = _sites_signature()
+    if _SITES_SIG["value"] is None:
+        _SITES_SIG["value"] = sig
+        return
+    if sig == _SITES_SIG["value"]:
+        return
+    try:
+        core.reload_sites()
+        _SITES_SIG["value"] = _sites_signature()
+        LOG.info("reloaded site configuration after settings change")
+    except Exception as exc:
+        LOG.warning("site configuration reload failed: %s", exc)
+
+
 def run_once():
+    # Browser settings live in the shared data volume; refresh them so
+    # edits on the settings page reach this worker on its next poll.
+    runtime_settings.refresh()
+    _reload_sites_if_changed()
     refresh_catalogs()
     process_jobs()
 
 
 def main():
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    logging.basicConfig(level=runtime_settings.get_str("LOG_LEVEL", "INFO") or "INFO")
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
     LOG.info("background refresh worker started for %d configured source(s)", len(core.SITES))

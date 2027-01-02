@@ -39,6 +39,7 @@ from core import (
     SITES,
     ID_OK,
 )
+import runtime_settings
 from media import (
     COVER_MAX_AGE,
     NONE_RETRY,
@@ -75,16 +76,16 @@ from views import (
 
 # Bridge endpoints intentionally live at the origin root. A URL prefix is not
 # an authentication boundary and made local network sources brittle to configure.
-SEARCH_PER_PAGE = int(os.environ.get("SEARCH_PER_PAGE", "60"))
+SEARCH_PER_PAGE = max(1, runtime_settings.get_int("SEARCH_PER_PAGE", 60))
 
-LIST_PER_IP_MIN = int(os.environ.get("LIST_PER_IP_MIN", "60"))
-IMG_PER_IP_MIN = int(os.environ.get("IMG_PER_IP_MIN", "300"))
-DL_PER_IP_HOUR = int(os.environ.get("DL_PER_IP_HOUR", "20"))
-DL_GLOBAL_HOUR = int(os.environ.get("DL_GLOBAL_HOUR", "60"))
+LIST_PER_IP_MIN = max(0, runtime_settings.get_int("LIST_PER_IP_MIN", 60))
+IMG_PER_IP_MIN = max(0, runtime_settings.get_int("IMG_PER_IP_MIN", 300))
+DL_PER_IP_HOUR = max(0, runtime_settings.get_int("DL_PER_IP_HOUR", 20))
+DL_GLOBAL_HOUR = max(0, runtime_settings.get_int("DL_GLOBAL_HOUR", 60))
 REFRESH_NOW_COOLDOWN_SECONDS = max(
-    0, int(os.environ.get("REFRESH_NOW_COOLDOWN_SECONDS", "3600"))
+    0, runtime_settings.get_int("REFRESH_NOW_COOLDOWN_SECONDS", 3600)
 )
-TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
+TRUST_PROXY = runtime_settings.get_bool("TRUST_PROXY", False)
 
 MIME_BY_EXT = {
     "jpg": "image/jpeg",
@@ -610,9 +611,9 @@ def meta_desc_with_original(desc, name, iid, info):
     indexed = load_index(name).get(iid)
     raw = indexed[0] if isinstance(indexed, list) and indexed else ""
     raw = raw or (info.get("title") or "")
-    sep = os.environ.get("DESC_FOOTER_SEPARATOR", "  |  ").replace("\\n", "\n")
+    sep = runtime_settings.get_str("DESC_FOOTER_SEPARATOR", "  |  ").replace("\\n", "\n")
     footer = f"{sep}Original torrent name: {raw}" if raw else ""
-    cap = min(2900, int(os.environ.get("DESC_MAX_CHARS", "2900")))
+    cap = min(2900, runtime_settings.get_int("DESC_MAX_CHARS", 2900))
     return meta_desc(desc, limit=cap - len(footer.encode("utf-8"))) + footer
 
 
@@ -806,7 +807,7 @@ def refresh_status():
         rows.append({
             "id": name,
             "label": site.get("label", name),
-            "enabled": os.environ.get("AUTO_FETCH_ENABLED", "1") != "0" and config.get("enabled", True),
+            "enabled": runtime_settings.get_bool("AUTO_FETCH_ENABLED", True) and config.get("enabled", True),
             "last_success": state.get("latest_success"),
             "last_error": error,
             "latest_count": state.get("latest_count", 0),
@@ -841,3 +842,8 @@ register_unify(app)
 from sites_admin import register_sites_admin  # noqa: E402
 
 register_sites_admin(app)
+
+from settings_admin import register_settings_admin  # noqa: E402
+
+register_settings_admin(app)
+runtime_settings.apply_constants()

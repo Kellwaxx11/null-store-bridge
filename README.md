@@ -7,6 +7,7 @@ A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null
 - Readable: release titles are parsed into platform, edition, region, languages and version, and releases of the same game are grouped.
 - Official names: each game's PS4 title ID (CUSA…) is resolved to its clean official name from orbispatches.com — the same source NULL_store-PS4 uses — with the PlayStation Store API as fallback, then the andshrew/PlayStation-Titles list on GitHub; cards then show e.g. “Gran Turismo 7” instead of the bracket-heavy release title. Disable with `OFFICIAL_NAMES=0` (GitHub fallback alone: `OFFICIAL_GITHUB_NAMES=0`).
 - Translated: Russian descriptions and field values are machine-translated with a local LibreTranslate container.
+- Settings page: every environment variable is editable at `/settings/` (with its description and built-in default), plus one-click **clear/update** buttons for the covers and titles caches.
 
 ## Architecture
 
@@ -34,6 +35,7 @@ The web app and the worker share one SQLite database and one data volume (`null-
 | `official_names.py` | Official PS4 names by title ID (orbispatches.com, Sony store and GitHub-list fallbacks), cached per CUSA |
 | `views.py` | HTML shell, CSS, card builders |
 | `sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
+| `runtime_settings.py`, `settings_admin.py` | `/settings/` page: all env variables editable (stored as overrides in the data volume), plus covers/titles cache clear/update actions |
 | `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
 | `upstream.py` | Upstream HTTP client with browser impersonation and optional clearance cookie |
 | `refresh_worker.py` | The background worker |
@@ -74,6 +76,17 @@ docker compose logs -f refresh-worker
 ## Configuration
 
 All settings live in `.env` (see `.env.example` for comments). Each variable should appear once. `0` for any rate limit means unlimited.
+
+Most variables can also be changed without editing `.env` or restarting: open **`/settings/`**, which lists every variable with its description, built-in default and current source. Saving writes only the fields you changed to `runtime-settings.json` in the data volume, so they survive rebuilds and reach the refresh worker on its next poll. Precedence is: settings page override > `.env`/container env > built-in default. Clearing a numeric field removes its override; secret fields (`RT_CF_CLEARANCE`, `TRANSLATE_KEY`) are never shown back — leave blank to keep, or tick *Clear saved secret*. Two fields are marked **restart**: `COVER_DIR` (read-only on the page — it selects the volume itself; change it in `.env` with the compose volume) and `GUNICORN_CMD_ARGS` (the container's fixed startup command does not read it).
+
+The same page carries the cache buttons:
+
+| Button | Effect |
+| --- | --- |
+| **Clear covers cache** | Deletes all cached cover images (topic slots + per-CUSA official icons) and queues every indexed game for a fresh cover download |
+| **Update covers cache** | Keeps current images on screen, drops the cached official icons/marks, and queues every game to re-check for official/newer art |
+| **Clear titles cache** | Deletes cached official names (per-CUSA files, GitHub list, stored names, parsed groups) and queues every game with a CUSA for re-resolution |
+| **Update titles cache** | Keeps current titles on screen, deletes the name files/list, and queues every game to re-resolve its official name in the background |
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -123,6 +136,10 @@ Keep `.env` out of version control. `RT_USERNAME`/`RT_PASSWORD`/`RT_BB_SESSION` 
 | `GET /sites/` | Web UI to add/remove custom sites (`_sites.json`) and generate `null-store-ps4` source JSON |
 | `GET /sites/nullstore.json` | Downloads the ready-to-use `null-store-ps4` JSON (`?base=...&source=...`) |
 | `POST /sites/save/`, `POST /sites/delete/` | Saves or deletes a custom site and reloads `SITES` without restarting |
+| `GET /settings/` | Web UI: every environment variable (description + default + current source) and the covers/titles cache buttons |
+| `POST /settings/save/` | Saves changed settings as overrides in `runtime-settings.json`; applies immediately (worker on next poll) |
+| `POST /settings/cache/<clear-covers\|update-covers\|clear-titles\|update-titles>/` | Clears or updates the covers/titles cache and queues the affected games for background refill |
+| `POST /settings/reset/` | Removes all browser-saved overrides (values fall back to `.env`/defaults) |
 
 ### Catalogue and browsing
 
@@ -231,6 +248,8 @@ Everything persistent is in the `null-store-bridge-data` volume, mounted at `/da
 | `tr_*.txt` | Translation cache |
 | `patterns.json`, `aliases.json` | Parser overrides |
 | `_sites.json` | Custom sites added via `/sites/` |
+| `runtime-settings.json` | Overrides saved on `/settings/` (contains any secrets you entered there — treat like `.env`) |
+| `official/`, `official-covers/` | Per-CUSA official name and cover caches |
 
 Back up the volume before upgrades:
 
@@ -260,4 +279,4 @@ python -m pytest -q
 
 ## Security notes
 
-The bridge has no login of its own and stores no upstream account credentials. If you set `RT_CF_CLEARANCE`, treat `.env` as a secret: anyone holding it can pass Cloudflare checks from your IP until it expires. Run the bridge on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.
+The bridge has no login of its own and stores no upstream account credentials. This includes `/settings/`: anyone who can reach the page can change settings, clear caches, or use a saved `RT_CF_CLEARANCE`. Secrets entered there are stored in `runtime-settings.json` in the data volume (file mode `0600`) and are never rendered back into the page. If you set `RT_CF_CLEARANCE`, treat both `.env` and `runtime-settings.json` as secrets: anyone holding them can pass Cloudflare checks from your IP until they expire. Run the bridge on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.

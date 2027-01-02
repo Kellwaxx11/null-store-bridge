@@ -7,9 +7,9 @@ networks where anonymous requests are challenged with HTTP 403.
 """
 
 import logging
-import os
 import threading
 
+import runtime_settings
 from curl_cffi import requests as cr
 
 LOG = logging.getLogger("null_store.upstream")
@@ -27,8 +27,9 @@ class UpstreamFetcher:
     def _headers(site, referer=None, extra=None):
         headers = {"Accept-Language": site.get("accept_language", "en-US,en;q=0.9")}
         ua_env = site.get("user_agent_env")
-        if ua_env and os.environ.get(ua_env):
-            headers["User-Agent"] = os.environ[ua_env]
+        ua = runtime_settings.get_str(ua_env, "") if ua_env else ""
+        if ua:
+            headers["User-Agent"] = ua
         if referer:
             headers["Referer"] = referer
         if extra:
@@ -39,7 +40,7 @@ class UpstreamFetcher:
     def _cookie_header(site):
         values = []
         for cookie_name, env_name in (site.get("cookies") or {}).items():
-            value = os.environ.get(env_name) if env_name else ""
+            value = runtime_settings.get_str(env_name, "") if env_name else ""
             if value:
                 values.append(f"{cookie_name}={value}")
         return "; ".join(values)
@@ -57,7 +58,7 @@ class UpstreamFetcher:
         if cookie:
             request_headers["Cookie"] = cookie
         impersonate = (
-            os.environ.get(site.get("impersonate_env") or "", "")
+            runtime_settings.get_str(site.get("impersonate_env") or "", "")
             or site.get("impersonate", "chrome")
         )
         response = self._request(

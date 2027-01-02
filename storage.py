@@ -274,6 +274,40 @@ class BridgeStore:
                 (site, str(iid), kind, due),
             )
 
+    def enqueue_many(self, site, iids, kind, due=None):
+        """Queue one job kind for many topics in a single transaction.
+        Returns how many topic ids were given (duplicates removed)."""
+        due = time.time() if due is None else float(due)
+        unique = list(dict.fromkeys(str(i) for i in iids))
+        if not unique:
+            return 0
+        with self.connect() as db:
+            db.executemany(
+                """INSERT INTO refresh_jobs(site,iid,kind,next_due) VALUES(?,?,?,?)
+                   ON CONFLICT(site,iid,kind) DO NOTHING""",
+                [(site, iid, kind, due) for iid in unique],
+            )
+        return len(unique)
+
+    def clear_official_names(self, site=None):
+        """Blank every stored official name (titles cache maintenance).
+        updated_at is bumped so cached release groups are rebuilt."""
+        now = time.time()
+        with self.connect() as db:
+            if site:
+                cur = db.execute(
+                    "UPDATE topic_meta SET official_name='', updated_at=?"
+                    " WHERE site=? AND official_name<>''",
+                    (now, site),
+                )
+            else:
+                cur = db.execute(
+                    "UPDATE topic_meta SET official_name='', updated_at=?"
+                    " WHERE official_name<>''",
+                    (now,),
+                )
+            return max(0, cur.rowcount)
+
     def job_exists(self, site, iid, kind):
         with self.connect() as db:
             row = db.execute(

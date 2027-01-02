@@ -28,6 +28,7 @@ import unicodedata
 
 from config import COVER_DIR
 from core import LOG, UPSTREAM
+import runtime_settings
 from titles import deshout_words
 
 ORBIS_BASE = "https://orbispatches.com/"
@@ -59,7 +60,7 @@ _PLATFORM_TAILS = (
 
 
 def enabled():
-    return os.environ.get("OFFICIAL_NAMES", "1") != "0"
+    return runtime_settings.get_bool("OFFICIAL_NAMES", True)
 
 
 def clean_name(name):
@@ -205,10 +206,7 @@ def parse_github_tsv(text):
 
 
 def _github_ttl():
-    try:
-        return float(os.environ.get("OFFICIAL_GITHUB_TTL_DAYS", "7")) * 86400
-    except ValueError:
-        return 7 * 86400
+    return runtime_settings.get_float("OFFICIAL_GITHUB_TTL_DAYS", 7) * 86400
 
 
 def _github_cache_path():
@@ -275,9 +273,13 @@ def _github_names(fetch_text=None, network=True):
     return None
 
 
+def _github_enabled():
+    return runtime_settings.get_bool("OFFICIAL_GITHUB_NAMES", True)
+
+
 def github_name_for(title_id, fetch_text=None):
     """Name from the GitHub list (network allowed), "" when absent."""
-    if os.environ.get("OFFICIAL_GITHUB_NAMES", "1") == "0":
+    if not _github_enabled():
         return ""
     names = _github_names(fetch_text=fetch_text)
     return (names or {}).get(title_id, "")
@@ -285,7 +287,7 @@ def github_name_for(title_id, fetch_text=None):
 
 def github_cached_name(title_id):
     """Name from the on-disk GitHub copy only (no network)."""
-    if os.environ.get("OFFICIAL_GITHUB_NAMES", "1") == "0":
+    if not _github_enabled():
         return ""
     names = _github_names(network=False)
     return (names or {}).get(title_id, "")
@@ -351,3 +353,25 @@ def cached_for(cusas):
         if name:
             return name
     return ""
+
+
+def clear_name_cache():
+    """Delete every cached official name: per-CUSA files (including
+    known-none empties) and the cached GitHub title list, plus the
+    in-memory parsed list. Returns the number of files removed."""
+    removed = 0
+    with LOCK:
+        _GH_MEMO.clear()
+        try:
+            entries = sorted(os.listdir(OFFICIAL_DIR))
+        except OSError:
+            entries = []
+        for entry in entries:
+            if re.match(r"^CUSA\d{5}\.txt(?:\.tmp)?$", entry) or entry in (
+                    GITHUB_CACHE_NAME, GITHUB_CACHE_NAME + ".tmp"):
+                try:
+                    os.remove(os.path.join(OFFICIAL_DIR, entry))
+                    removed += 1
+                except OSError:
+                    pass
+    return removed

@@ -58,6 +58,7 @@ def register_home(app):
         body.append(_list([
             (f"{PREFIX}/games/", "all sources combined, with a source filter"),
             (f"{PREFIX}/games/?source=rt", "combined page limited to one source (smaller pages)"),
+            (f"{PREFIX}/settings/", "settings: every environment variable, plus covers/titles cache buttons"),
             (f"{PREFIX}/status/", "refresh status as JSON"),
             (f"{PREFIX}/health/", "health check"),
         ]))

@@ -106,6 +106,12 @@ def test_clean_card_exposes_release_metadata_and_size():
     assert "Russian + English" in card
     assert '<span class="card-version">1.22</span>' in card
     assert '<span class="card-size">2.67 GB</span>' in card
+    # Big title first; region/language/version/size are pill facts/chips.
+    assert card.index('class="card-title"') < card.index('class="card-fact"')
+    assert 'class="card-fact">USA</span>' in card
+    assert ".card-title{display:block;margin-top:8px;font-size:18px" in views.CSS
+    assert ".chip{font-size:11px;background:#2b2b2b" in views.CSS
+    assert "border-radius:999px" in views.CSS
 
 
 def test_plain_games_page_exposes_release_metadata_and_size(monkeypatch):
