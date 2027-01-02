@@ -58,9 +58,19 @@ def schedule_items(name, site, items, config):
             existing = media.cover_file(base)
             missing = base + ".none"
             miss_is_recent = os.path.exists(missing) and media.age(missing) < media.NONE_RETRY
-            if (covers < config["enrichment_batch"] and not miss_is_recent and
-                    (not existing or media.age(existing) >= config["cover_seconds"]) and
-                    not core.store.job_exists(name, iid, "cover")):
+            # Official covers outrank the website image: (re)fetch when the
+            # official icon is cached but the slot holds something else, or
+            # when it has not been attempted for this title ID yet.
+            off_state, off_path = media.official_cover_state(name, iid)
+            needs_official = (
+                off_state == "unknown"
+                or (off_state == "ready" and not media.same_cover_file(existing, off_path))
+            )
+            if (covers < config["enrichment_batch"]
+                    and (needs_official
+                         or (not miss_is_recent
+                             and (not existing or media.age(existing) >= config["cover_seconds"])))
+                    and not core.store.job_exists(name, iid, "cover")):
                 core.store.enqueue(name, iid, "cover")
                 covers += 1
 

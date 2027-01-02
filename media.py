@@ -21,6 +21,7 @@ from core import fetch
 from core import topic_page
 from core import SITES
 from core import ID_OK
+from official_names import ORBIS_BASE, SONY_API, SONY_REGIONS
 
 MAX_IMG_BYTES = 5 * 1024 * 1024
 COVER_MAX_AGE = float(os.environ.get("COVER_MAX_AGE_DAYS", "30")) * 86400
@@ -341,8 +342,240 @@ def postpone(path):
         pass
 
 
+def official_covers_enabled():
+    return os.environ.get("OFFICIAL_COVERS", "1") != "0"
+
+
+def _official_covers_dir():
+    return os.path.join(COVER_DIR, "official-covers")
+
+
+def _official_cover_path(cusa):
+    for path in sorted(glob.glob(glob.escape(os.path.join(_official_covers_dir(), str(cusa))) + ".*")):
+        if not path.endswith((".none", ".part", ".retry")):
+            return path
+    return None
+
+
+def _official_mark(cusa, kind):
+    """kind is "none" (answered, no icon) or "retry" (all fetches failed)."""
+    try:
+        os.makedirs(_official_covers_dir(), exist_ok=True)
+        open(os.path.join(_official_covers_dir(), f"{cusa}.{kind}"), "w").close()
+    except OSError:
+        pass
+
+
+def _official_mark_recent(cusa, kind):
+    path = os.path.join(_official_covers_dir(), f"{cusa}.{kind}")
+    return os.path.exists(path) and age(path) < NONE_RETRY
+
+
+def official_cover_state(name, iid):
+    """("ready", path) | ("unknown", None) | ("none", None) for a topic:
+    ready = official icon cached, unknown = not attempted (or retry due),
+    none = no icon known / retry recent / no title ID."""
+    if not official_covers_enabled():
+        return "none", None
+    meta = store.get_meta(name, iid) or {}
+    cusas = [str(c) for c in (meta.get("cusa") or []) if re.match(r"^CUSA\d{5}$", str(c))]
+    if not cusas:
+        return "none", None
+    for cusa in cusas:
+        path = _official_cover_path(cusa)
+        if path:
+            return "ready", path
+    if all(_official_mark_recent(c, "none") or _official_mark_recent(c, "retry")
+           for c in cusas):
+        return "none", None
+    return "unknown", None
+
+
+def same_cover_file(a, b):
+    if not a or not b:
+        return False
+    try:
+        return (a.rsplit(".", 1)[-1].lower() == b.rsplit(".", 1)[-1].lower()
+                and os.path.getsize(a) == os.path.getsize(b))
+    except OSError:
+        return False
+
+
+def _is_picture(data):
+    return bool(data) and (
+        (data[:4] == b"RIFF" and len(data) > 12 and data[8:12] == b"WEBP")
+        or data[:4] == b"\x89PNG" or data[:2] == b"\xff\xd8"
+    )
+
+
+def _sniff_ext(data):
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[:4] == b"\x89PNG":
+        return "png"
+    return "jpg"
+
+
+def _orbis_icon_url(page, title_id):
+    pattern = (re.escape(f"https://cdn.orbispatches.com/titles/{title_id}_")
+               + r"[A-Za-z0-9/._:\-]*?/icon0\.webp")
+    for m in re.finditer(pattern, page or ""):
+        url = m.group(0)
+        if len(url) < 300 and ".." not in url:
+            return url
+    return ""
+
+
+def _sony_icon_url(text):
+    start = (text or "").find('"images":[')
+    if start < 0:
+        return ""
+    seg = text[start:start + 8192]
+    closing = seg.find("]")
+    if closing >= 0:
+        seg = seg[:closing]
+    fallback = ""
+    for m in re.finditer(r'\{"type":(\d+)[^}]*?"url":"([^"]+)"', seg):
+        url = m.group(2).replace("\\/", "/")
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
+        if urlparse(url).netloc not in (
+                "vulcan.dl.playstation.net", "apollo2.dl.playstation.net",
+                "image.api.playstation.net"):
+            continue
+        if int(m.group(1)) == 10:
+            return url
+        if int(m.group(1)) == 0 and not fallback:
+            fallback = url
+    return fallback
+
+
+def _official_fetch_text(url):
+    try:
+        return UPSTREAM.fetch({}, url).text
+    except Exception:
+        return None
+
+
+def _official_fetch_bytes(url, referer=None):
+    try:
+        data = UPSTREAM.fetch({}, url, referer).content or b""
+    except Exception:
+        return None
+    if len(data) > MAX_IMG_BYTES or not _is_picture(data):
+        return None
+    return data
+
+
+def _fetch_official_icon(cusa):
+    """(status, ext, bytes): status is "ok", "none" (a source answered
+    and named no icon) or "fail" (every fetch failed)."""
+    answered = False
+    page = _official_fetch_text(ORBIS_BASE + cusa)
+    if page is not None:
+        answered = True
+        url = _orbis_icon_url(page, cusa)
+        if url:
+            data = _official_fetch_bytes(url, ORBIS_BASE)
+            if data:
+                return "ok", _sniff_ext(data), data
+    for region in SONY_REGIONS:
+        text = _official_fetch_text(f"{SONY_API}{region}/999/{cusa}_00")
+        if text is None:
+            continue
+        answered = True
+        url = _sony_icon_url(text)
+        if url:
+            data = _official_fetch_bytes(url, SONY_API)
+            if data:
+                return "ok", _sniff_ext(data), data
+    return ("none" if answered else "fail"), None, None
+
+
+def _store_official_cover(cusa, ext, data):
+    os.makedirs(_official_covers_dir(), exist_ok=True)
+    for path in glob.glob(glob.escape(os.path.join(_official_covers_dir(), cusa)) + ".*"):
+        if not path.endswith((".none", ".part", ".retry")):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    final = os.path.join(_official_covers_dir(), f"{cusa}.{ext}")
+    with open(final + ".part", "wb") as fh:
+        fh.write(data)
+    os.replace(final + ".part", final)
+    for kind in ("none", "retry"):
+        try:
+            os.remove(os.path.join(_official_covers_dir(), f"{cusa}.{kind}"))
+        except OSError:
+            pass
+    return final
+
+
+def _materialize_official(src_path, base):
+    """Copy a cached official icon into the topic's cover slot (the slot
+    is what the /img/ route and the scheduler look at), replacing any
+    website cover held there."""
+    ext = src_path.rsplit(".", 1)[-1].lower()
+    final = f"{base}.{ext}"
+    existing = cover_file(base)
+    if same_cover_file(existing, src_path) and existing == final:
+        return final
+    for path in glob.glob(glob.escape(base) + ".*"):
+        if path.endswith((".none", ".part", ".log")) or path == final:
+            continue
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if not same_cover_file(final, src_path):
+        with open(src_path, "rb") as fh:
+            data = fh.read()
+        with open(base + ".part", "wb") as fh:
+            fh.write(data)
+        os.replace(base + ".part", final)
+    try:
+        os.remove(base + ".none")
+    except OSError:
+        pass
+    return final
+
+
+def _official_cover(name, iid, base):
+    """Official cover (orbispatches icon, then Sony store icon) for the
+    topic's title IDs, materialised into its slot; None when unavailable
+    right now (the website cover chain then applies)."""
+    if not official_covers_enabled():
+        return None
+    meta = store.get_meta(name, iid) or {}
+    cusas = [str(c) for c in (meta.get("cusa") or []) if re.match(r"^CUSA\d{5}$", str(c))]
+    if not cusas:
+        return None
+    for cusa in cusas:
+        path = _official_cover_path(cusa)
+        if path:
+            return _materialize_official(path, base)
+    for cusa in cusas:
+        if _official_mark_recent(cusa, "none") or _official_mark_recent(cusa, "retry"):
+            continue
+        status, ext, data = _fetch_official_icon(cusa)
+        if status == "ok":
+            return _materialize_official(_store_official_cover(cusa, ext, data), base)
+        _official_mark(cusa, "none" if status == "none" else "retry")
+    return None
+
+
 def get_cover(name, site, iid):
     base = cover_base(name, iid)
+    # Official covers first (orbispatches icon, then Sony store icon);
+    # the website topic image below is the last resort.
+    try:
+        official = _official_cover(name, iid, base)
+    except Exception as exc:
+        LOG.warning("official cover for %s/%s failed: %s", name, iid, exc)
+        official = None
+    if official:
+        return official
     none = base + ".none"
     if os.path.exists(none):
         if age(none) < NONE_RETRY:

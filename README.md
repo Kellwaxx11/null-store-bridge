@@ -92,6 +92,7 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `OFFICIAL_NAMES` | `1` | Resolve official PS4 names by title ID for card titles; `0` keeps parsed release titles |
 | `OFFICIAL_GITHUB_NAMES` | `1` | GitHub PlayStation-Titles fallback list; `0` disables it |
 | `OFFICIAL_GITHUB_TTL_DAYS` | `7` | Age before the cached GitHub title list is re-downloaded |
+| `OFFICIAL_COVERS` | `1` | Cover order: official icon (orbispatches, then Sony store) before the website topic image; `0` = website covers only |
 | `UPSTREAM_CONCURRENCY` | `2` | Simultaneous upstream requests |
 | `COVER_MAX_AGE_DAYS` | `30` | Cover re-download age |
 | `NONE_RETRY_DAYS` | `7` | Retry delay for games without a cover |
