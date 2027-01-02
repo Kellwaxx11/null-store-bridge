@@ -262,7 +262,7 @@ Everything persistent is in the `null-store-bridge-data` volume, mounted at `/da
 | `/data/runtime-settings.json` | Overrides saved on `/settings/` (contains any secrets you entered there — treat like `.env`) |
 | `/data/official/`, `/data/covers/official-covers/` | Per-CUSA official name and cover caches |
 
-Upgrade note: volumes from the older layout (mounted at `/data/covers`, everything in that one directory) keep working — either set `COVER_DIR=/data/covers` explicitly (legacy single-root layout, `DATA_DIR=COVER_DIR`) or leave it unset and the bridge detects the existing `covers/bridge.sqlite3` and keeps using that directory as the data root. Fresh volumes use the `/data` layout above.
+Upgrade note: volumes from the older layout (mounted at `/data/covers`, everything in that one directory) keep working — either set `COVER_DIR=/data/covers` explicitly (legacy single-root layout, `DATA_DIR=COVER_DIR`) or leave it unset and the bridge detects the existing `covers/bridge.sqlite3` and keeps using that directory as the data root. With a named volume the old files instead appear at the volume root (`/data/rt_<id>.jpg`); on startup the bridge moves those stranded cover files and the `official-covers/` cache into `/data/covers/` so existing covers are not lost. Fresh volumes use the `/data` layout above.
 
 Back up the volume before upgrades:
 

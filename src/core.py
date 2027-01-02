@@ -1,7 +1,8 @@
 """Shared infrastructure: upstream client, store, caches, page fetching, index access."""
 
+import glob
 from collections import OrderedDict
-from .config import DATA_DIR
+from .config import COVER_DIR, DATA_DIR
 from . import runtime_settings
 from flask import abort
 from .storage import BridgeStore
@@ -119,4 +120,64 @@ def reload_sites():
 
 SITES = {}
 reload_sites()
+
+
+def _migrate_legacy_covers():
+    """Move cover files stranded at the DATA_DIR root into COVER_DIR.
+
+    Volumes created under the old compose layout (mounted at
+    /data/covers) hold their files at the volume root. When the same
+    volume is mounted at /data, those files appear directly under
+    DATA_DIR while new covers are written to DATA_DIR/covers — so every
+    pre-existing cover would look missing. Moving the stranded
+    `<source>_<id>` images/`.none` marks and the `official-covers/`
+    cache into COVER_DIR restores them. Safe to run from both the web
+    and worker processes at startup: moves are atomic renames and a
+    destination that already exists (a fresh download) wins."""
+    if os.path.abspath(DATA_DIR) == os.path.abspath(COVER_DIR):
+        return 0
+    moved = [0]
+
+    def move(src, dst):
+        try:
+            if os.path.exists(dst):
+                os.remove(src)
+            else:
+                os.replace(src, dst)
+                moved[0] += 1
+        except OSError:
+            pass
+
+    try:
+        os.makedirs(COVER_DIR, exist_ok=True)
+    except OSError:
+        return 0
+    image_exts = {"jpg", "jpeg", "png", "webp", "gif"}
+    for name in list(SITES):
+        for path in sorted(glob.glob(os.path.join(DATA_DIR, f"{name}_*"))):
+            if not os.path.isfile(path):
+                continue
+            lower = path.lower()
+            if lower.endswith(".part"):
+                continue
+            if lower.endswith(".none") or lower.rsplit(".", 1)[-1] in image_exts:
+                move(path, os.path.join(COVER_DIR, os.path.basename(path)))
+    src_dir = os.path.join(DATA_DIR, "official-covers")
+    dst_dir = os.path.join(COVER_DIR, "official-covers")
+    if os.path.isdir(src_dir):
+        try:
+            os.makedirs(dst_dir, exist_ok=True)
+            for entry in sorted(os.listdir(src_dir)):
+                src = os.path.join(src_dir, entry)
+                if os.path.isfile(src):
+                    move(src, os.path.join(dst_dir, entry))
+        except OSError:
+            pass
+    if moved[0]:
+        LOG.info("migrated %d legacy cover file(s) from %s to %s",
+                 moved[0], DATA_DIR, COVER_DIR)
+    return moved[0]
+
+
+_migrate_legacy_covers()
 

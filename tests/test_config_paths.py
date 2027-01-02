@@ -62,6 +62,40 @@ def test_custom_sites_saved_under_legacy_detected_data_dir(tmp_path):
     assert (data / "covers" / "_sites.json").exists()
 
 
+def test_legacy_cover_files_migrate_into_covers_dir(monkeypatch, tmp_path):
+    from src import core
+
+    data = tmp_path / "data"
+    covers = data / "covers"
+    covers.mkdir(parents=True)
+    (data / "bridge.sqlite3").write_bytes(b"db")
+    (data / "rt_111.jpg").write_bytes(b"stranded")
+    (data / "rt_222.none").write_bytes(b"")
+    (data / "rt_999.jpg.part").write_bytes(b"incomplete")
+    official = data / "official-covers"
+    official.mkdir()
+    (official / "CUSA11111.webp").write_bytes(b"icon")
+    (official / "CUSA22222.none").write_bytes(b"")
+    # A fresh download already in covers/ wins over the stranded copy.
+    (covers / "rt_111.jpg").write_bytes(b"fresh")
+    (covers / "rt_333.jpg").write_bytes(b"newer")
+
+    monkeypatch.setattr(core, "DATA_DIR", str(data))
+    monkeypatch.setattr(core, "COVER_DIR", str(covers))
+    monkeypatch.setattr(core, "SITES", {"rt": {}})
+
+    assert core._migrate_legacy_covers() == 3
+    assert (covers / "rt_111.jpg").read_bytes() == b"fresh"
+    assert not (data / "rt_111.jpg").exists()
+    assert (covers / "rt_222.none").exists()
+    assert (covers / "rt_333.jpg").read_bytes() == b"newer"
+    assert (data / "rt_999.jpg.part").exists()  # incomplete downloads stay put
+    assert (covers / "official-covers" / "CUSA11111.webp").read_bytes() == b"icon"
+    assert (covers / "official-covers" / "CUSA22222.none").exists()
+    assert (data / "bridge.sqlite3").read_bytes() == b"db"
+    assert core._migrate_legacy_covers() == 0  # idempotent
+
+
 def test_legacy_volume_with_db_under_covers_is_kept(tmp_path):
     data = tmp_path / "data"
     (data / "covers").mkdir(parents=True)
