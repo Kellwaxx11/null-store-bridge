@@ -1,5 +1,7 @@
 # NULL_store Bridge
 
+[![Tests](https://github.com/Kellwaxx11/null-store-bridge/actions/workflows/test.yml/badge.svg)](https://github.com/Kellwaxx11/null-store-bridge/actions/workflows/test.yml)
+
 A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null-store-ps4) on the PS4. Each upstream catalogue is described in `sites.json`. The bridge scrapes and caches listings, metadata, descriptions and covers without any upstream account. For RuTracker it uses the magnet links published on guest-visible topic pages (no account login; only an optional Cloudflare clearance cookie on networks that challenge anonymous requests), links them directly on game pages, resolves them into real `.torrent` files via tracker/DHT metadata exchange as a fallback, caches them, and serves everything through one stable HTTP API that NULL_store (or any browser) can use.
 
 - Fast: pages are served from a local SQLite catalogue, never from a live upstream request.
@@ -291,3 +293,7 @@ python -m pytest -q
 ## Security notes
 
 The bridge stores no upstream account credentials. The admin pages (`/settings/`, `/sites/`) can optionally be protected with `ADMIN_TOKEN` (see Configuration); while it is empty they are open to anyone who can reach them, who could change settings, clear caches, or use a saved `RT_CF_CLEARANCE`. Secrets entered there are stored in `runtime-settings.json` in the data volume (file mode `0600`) and are never rendered back into the page. If you set `RT_CF_CLEARANCE`, treat both `.env` and `runtime-settings.json` as secrets: anyone holding them can pass Cloudflare checks from your IP until they expire. Run the bridge on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE).

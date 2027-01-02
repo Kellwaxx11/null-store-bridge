@@ -1,3 +1,4 @@
+import base64
 import os
 
 from helpers import patch_everywhere
@@ -104,6 +105,35 @@ def test_settings_save_rejects_invalid_number_without_writing(monkeypatch, tmp_p
         assert response.status_code == 303
         assert "SEARCH_PER_PAGE" in response.headers["Location"]
         assert runtime_settings.load_overrides() == {}
+    finally:
+        runtime_settings.clear_overrides()
+        runtime_settings.reset_cache()
+
+
+def test_admin_token_secret_survives_unrelated_settings_save(monkeypatch, tmp_path):
+    client = _setup_settings(monkeypatch, tmp_path)
+    try:
+        # ADMIN_TOKEN is a password-kind secret like RT_CF_CLEARANCE.
+        assert runtime_settings.SPEC_BY_NAME["ADMIN_TOKEN"]["kind"] == "password"
+        runtime_settings.save_overrides({"ADMIN_TOKEN": "admin-secret"})
+        auth = {"Authorization": "Basic " + base64.b64encode(b"user:admin-secret").decode()}
+
+        page = client.get("/settings/", headers=auth)
+        assert page.status_code == 200
+        body = page.data.decode("utf-8")
+        assert "admin-secret" not in body
+        assert "leave blank to keep" in body
+
+        # Saving unrelated settings submits ADMIN_TOKEN blank (as the
+        # browser form does); the saved token must survive untouched.
+        response = client.post(
+            "/settings/save/", data=_full_form(SEARCH_PER_PAGE="61"), headers=auth)
+        assert response.status_code == 303
+        assert runtime_settings.get_str("ADMIN_TOKEN", "") == "admin-secret"
+        assert runtime_settings.load_overrides() == {
+            "ADMIN_TOKEN": "admin-secret", "SEARCH_PER_PAGE": "61"}
+        assert client.get("/settings/").status_code == 401
+        assert client.get("/settings/", headers=auth).status_code == 200
     finally:
         runtime_settings.clear_overrides()
         runtime_settings.reset_cache()
