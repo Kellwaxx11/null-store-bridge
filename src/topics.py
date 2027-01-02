@@ -4,11 +4,11 @@ import hashlib, os, re, time, threading
 from html import escape
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cr
-from config import COVER_DIR
-from titles import parse_title
-import official_names
-import runtime_settings
-from core import LOG, cache, get_meta, load_index, load_meta, store, topic_page
+from .config import DATA_DIR
+from .titles import parse_title
+from . import official_names
+from . import runtime_settings
+from .core import LOG, cache, get_meta, load_index, load_meta, store, topic_page
 
 TOPIC_REFRESH_SECONDS = runtime_settings.get_float("TOPIC_REFRESH_DAYS", 7) * 86400
 LABELS = {
@@ -182,7 +182,7 @@ def ensure_meta(name, site, iid, flush=True, force=False):
     save_meta(name, iid, fields, flush=flush, desc=desc, topic_title=topic_title)
     magnet_node = soup.select_one(cfg.get("magnet", 'a[href^="magnet:"]'))
     if magnet_node and (magnet_node.get("href") or "").startswith("magnet:"):
-        import media
+        from . import media
 
         media.remember_magnet(name, iid, magnet_node["href"])
     return (get_meta(name, iid) or {})
@@ -258,7 +258,7 @@ def topic_info(name, site, iid, refresh=False):
         m = soup.select_one(cfg.get("magnet", 'a[href^="magnet:"]'))
         if m and m.get("href", "").startswith("magnet:"):
             info["magnet"] = m["href"]
-            import media
+            from . import media
 
             media.remember_magnet(name, iid, m["href"])
         fields, desc = parse_post(soup, cfg.get("post_body", "div.post_body"), site.get("labels"))
@@ -295,7 +295,7 @@ def mt(text, source="ru", target="en", only_cached=False):
     if not base or not text:
         return None
     key = hashlib.sha1(f"{source}\0{target}\0{text}".encode("utf-8")).hexdigest()
-    path = os.path.join(COVER_DIR, f"_tr_{key}.txt")
+    path = os.path.join(DATA_DIR, f"_tr_{key}.txt")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return f.read()

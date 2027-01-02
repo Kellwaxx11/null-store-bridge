@@ -10,9 +10,9 @@ import time
 os.environ.setdefault("SECRET_PREFIX", "pytest")
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-magnet-tests")
 
-import magnet
+from src import magnet
 import pytest
-import upstream as upstream_mod
+import src.upstream as upstream_mod
 from helpers import patch_everywhere
 
 
@@ -301,10 +301,10 @@ def test_resolve_magnet_via_peer_hint(monkeypatch):
 
 
 def test_download_route_resolves_magnet_without_download_url(monkeypatch, tmp_path):
-    import app
-    import core
-    import media
-    from storage import BridgeStore
+    from src import app
+    from src import core
+    from src import media
+    from src.storage import BridgeStore
 
     patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
     monkeypatch.setattr(media, "TORRENT_DIR", str(tmp_path / "torrents"))
@@ -321,10 +321,10 @@ def test_download_route_resolves_magnet_without_download_url(monkeypatch, tmp_pa
 
 
 def test_magnet_endpoint_reads_guest_topic_link(monkeypatch, tmp_path):
-    import app
-    import core
-    import media
-    from storage import BridgeStore
+    from src import app
+    from src import core
+    from src import media
+    from src.storage import BridgeStore
 
     patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
     monkeypatch.setattr(media, "TORRENT_DIR", str(tmp_path / "torrents"))
@@ -343,10 +343,10 @@ def test_magnet_endpoint_reads_guest_topic_link(monkeypatch, tmp_path):
 
 
 def test_game_page_links_magnet_directly_for_magnet_only_source(monkeypatch, tmp_path):
-    import app
-    import core
-    import media
-    from storage import BridgeStore
+    from src import app
+    from src import core
+    from src import media
+    from src.storage import BridgeStore
 
     patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
     monkeypatch.setattr(media, "TORRENT_DIR", str(tmp_path / "torrents"))
@@ -369,10 +369,10 @@ def test_game_page_links_magnet_directly_for_magnet_only_source(monkeypatch, tmp
 
 
 def test_game_page_falls_back_to_dl_torrent_when_magnet_unknown(monkeypatch, tmp_path):
-    import app
-    import core
-    import media
-    from storage import BridgeStore
+    from src import app
+    from src import core
+    from src import media
+    from src.storage import BridgeStore
 
     patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
     monkeypatch.setattr(media, "TORRENT_DIR", str(tmp_path / "torrents"))
@@ -390,7 +390,7 @@ def test_game_page_falls_back_to_dl_torrent_when_magnet_unknown(monkeypatch, tmp
 
 
 def test_topic_magnet_handles_uppercase_scheme_and_entities(monkeypatch):
-    import media
+    from src import media
 
     html = (
         f"<html><body><a class='magnet-link' "
@@ -405,7 +405,7 @@ def test_topic_magnet_handles_uppercase_scheme_and_entities(monkeypatch):
 
 
 def test_topic_magnet_regex_fallback_without_anchor(monkeypatch):
-    import media
+    from src import media
 
     html = (
         f'<html><body><div data-x="magnet:?xt=urn:btih:{INFO_HASH.hex()}'
@@ -419,9 +419,9 @@ def test_topic_magnet_regex_fallback_without_anchor(monkeypatch):
 
 
 def test_refresh_now_cooldown_is_configurable(monkeypatch, tmp_path):
-    import app
-    import core
-    from storage import BridgeStore
+    from src import app
+    from src import core
+    from src.storage import BridgeStore
 
     store = BridgeStore(str(tmp_path))
     patch_everywhere(monkeypatch, "store", store)
@@ -444,9 +444,9 @@ def test_refresh_now_cooldown_is_configurable(monkeypatch, tmp_path):
 
 
 def test_auth_page_is_gone_and_status_has_no_auth_fields(monkeypatch, tmp_path):
-    import app
-    import core
-    from storage import BridgeStore
+    from src import app
+    from src import core
+    from src.storage import BridgeStore
 
     patch_everywhere(monkeypatch, "store", BridgeStore(str(tmp_path)))
     client = app.app.test_client()

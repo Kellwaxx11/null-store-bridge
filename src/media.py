@@ -11,18 +11,18 @@ from urllib.parse import quote
 from urllib.parse import urljoin
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup
-import magnet as magnet_lib
-from upstream import UpstreamError
-from config import COVER_DIR
-from core import LOG
-from core import UPSTREAM
-from core import store
-from core import fetch
-from core import topic_page
-from core import SITES
-from core import ID_OK
-from official_names import ORBIS_BASE, SONY_API, SONY_REGIONS
-import runtime_settings
+from . import magnet as magnet_lib
+from .upstream import UpstreamError
+from .config import COVER_DIR, DATA_DIR
+from .core import LOG
+from .core import UPSTREAM
+from .core import store
+from .core import fetch
+from .core import topic_page
+from .core import SITES
+from .core import ID_OK
+from .official_names import ORBIS_BASE, SONY_API, SONY_REGIONS
+from . import runtime_settings
 
 MAX_IMG_BYTES = 5 * 1024 * 1024
 COVER_MAX_AGE = runtime_settings.get_float("COVER_MAX_AGE_DAYS", 30) * 86400
@@ -40,7 +40,7 @@ IMG_HEADERS = {
     "Sec-Fetch-Mode": "no-cors",
     "Sec-Fetch-Site": "cross-site",
 }
-TORRENT_DIR = os.path.join(COVER_DIR, "torrents")
+TORRENT_DIR = os.path.join(DATA_DIR, "torrents")
 TORRENT_CACHE_SECONDS = runtime_settings.get_float("TORRENT_CACHE_DAYS", 30) * 86400
 MAGNET_MISS = {}
 MAGNET_TTL = 3600

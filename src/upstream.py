@@ -9,7 +9,7 @@ networks where anonymous requests are challenged with HTTP 403.
 import logging
 import threading
 
-import runtime_settings
+from . import runtime_settings
 from curl_cffi import requests as cr
 
 LOG = logging.getLogger("null_store.upstream")

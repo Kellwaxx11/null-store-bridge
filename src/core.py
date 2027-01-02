@@ -1,11 +1,11 @@
 """Shared infrastructure: upstream client, store, caches, page fetching, index access."""
 
 from collections import OrderedDict
-from config import COVER_DIR
-import runtime_settings
+from .config import DATA_DIR
+from . import runtime_settings
 from flask import abort
-from storage import BridgeStore
-from upstream import UpstreamError, UpstreamFetcher
+from .storage import BridgeStore
+from .upstream import UpstreamError, UpstreamFetcher
 import logging
 import os, time, threading
 import json
@@ -28,7 +28,7 @@ class _BoundedDict(dict):
 
 
 UPSTREAM = UpstreamFetcher(runtime_settings.get_int("UPSTREAM_CONCURRENCY", 2))
-store = BridgeStore(COVER_DIR)
+store = BridgeStore(DATA_DIR)
 cache = _BoundedDict(512)
 TOPIC_PAGES = OrderedDict()
 TOPIC_LOCK = threading.Lock()
@@ -68,8 +68,8 @@ def get_meta(name, iid):
 PREFIX = ""
 CONFIG_PATH = runtime_settings.get_str("SITES_FILE", "sites.json") or "sites.json"
 CUSTOM_SITES_PATH = (
-    runtime_settings.get_str("CUSTOM_SITES_FILE", os.path.join(COVER_DIR, "_sites.json"))
-    or os.path.join(COVER_DIR, "_sites.json")
+    runtime_settings.get_str("CUSTOM_SITES_FILE", os.path.join(DATA_DIR, "_sites.json"))
+    or os.path.join(DATA_DIR, "_sites.json")
 )
 ID_OK = re.compile(r"[A-Za-z0-9_-]+")
 

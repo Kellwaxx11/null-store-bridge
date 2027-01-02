@@ -1,14 +1,14 @@
 import os
 
 from helpers import patch_everywhere
-import app
-import config as config_mod
-import core
-import media
-import official_names
-import runtime_settings
-import topics
-from storage import BridgeStore
+from src import app
+import src.config as config_mod
+from src import core
+from src import media
+from src import official_names
+from src import runtime_settings
+from src import topics
+from src.storage import BridgeStore
 
 
 def _full_form(**changes):
@@ -27,7 +27,7 @@ def _full_form(**changes):
         else:
             default = spec.get("default", "")
             if key == "CUSTOM_SITES_FILE":
-                default = os.path.join(config_mod.COVER_DIR, "_sites.json")
+                default = os.path.join(config_mod.DATA_DIR, "_sites.json")
             data[key] = runtime_settings.get_str(key, default)
     data.update(changes)
     return data
@@ -35,12 +35,14 @@ def _full_form(**changes):
 
 def _setup_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(config_mod, "COVER_DIR", str(tmp_path))
+    monkeypatch.setattr(config_mod, "DATA_DIR", str(tmp_path))
     runtime_settings.reset_cache()
     return app.app.test_client()
 
 
 def test_runtime_settings_precedence_and_clear(monkeypatch, tmp_path):
     monkeypatch.setattr(config_mod, "COVER_DIR", str(tmp_path))
+    monkeypatch.setattr(config_mod, "DATA_DIR", str(tmp_path))
     monkeypatch.setenv("SEARCH_PER_PAGE", "61")
     monkeypatch.setattr(
         runtime_settings, "_BASE_ENV",
@@ -112,6 +114,7 @@ def _seed_cache_world(monkeypatch, tmp_path):
     patch_everywhere(monkeypatch, "store", store)
     patch_everywhere(monkeypatch, "COVER_DIR", str(tmp_path))
     monkeypatch.setattr(config_mod, "COVER_DIR", str(tmp_path))
+    monkeypatch.setattr(config_mod, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(official_names, "OFFICIAL_DIR", str(tmp_path / "official"))
     monkeypatch.setitem(core.SITES, "rt", {"id": "rt", "label": "RuTracker", "cover": True})
     runtime_settings.reset_cache()

@@ -7,12 +7,12 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import catalog
-import core
-import media
-import official_names
-import runtime_settings
-import topics as topics_mod
+from . import catalog
+from . import core
+from . import media
+from . import official_names
+from . import runtime_settings
+from . import topics as topics_mod
 
 LOG = logging.getLogger("null_store.refresh")
 STOP = threading.Event()

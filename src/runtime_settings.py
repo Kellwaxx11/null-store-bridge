@@ -1,7 +1,7 @@
 """Runtime-editable bridge settings.
 
 The settings page stores browser overrides in
-``COVER_DIR/runtime-settings.json`` (in the shared data volume, so they
+``DATA_DIR/runtime-settings.json`` (in the shared data volume, so they
 survive container rebuilds). Effective value precedence is:
 
 1. browser override (runtime-settings.json)
@@ -12,7 +12,7 @@ Most values are read through the getters here (or synced into module
 constants by :func:`apply_constants`), so changing a value in the browser
 applies to the web app immediately and to the refresh worker on its next
 poll. A few settings are bootstrap/restart-only and say so on the page:
-``COVER_DIR`` selects the data volume itself, and ``GUNICORN_CMD_ARGS``
+``DATA_DIR``/``COVER_DIR`` select the data volume itself, and ``GUNICORN_CMD_ARGS``
 is consumed by gunicorn when the container starts.
 """
 
@@ -23,7 +23,7 @@ import re
 import sys
 import threading
 
-import config as _config
+from . import config as _config
 
 LOCK = threading.RLock()
 _BASE_ENV = dict(os.environ)
@@ -139,6 +139,9 @@ SPECS = [
     {"name": "TRUST_PROXY", "group": "Server & paths", "kind": "bool",
      "default": "0", "restart": False,
      "description": "1 = trust X-Forwarded-For for rate limiting (only behind your own reverse proxy). 0 = use the direct peer address."},
+    {"name": "ADMIN_TOKEN", "group": "Server & paths", "kind": "password",
+     "default": "", "restart": False,
+     "description": "Optional token protecting the admin pages (/settings/ and /sites/). Empty = admin pages are open (trusted LAN only). When set, requests need HTTP Basic Auth (any user name, this token as password), a Bearer token, an X-Admin-Token header, or an admin_token form/query field. Catalogue, cover, download and health routes stay open for the PS4."},
     {"name": "LOG_LEVEL", "group": "Server & paths", "kind": "select",
      "default": "INFO", "choices": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
      "restart": False,
@@ -150,18 +153,21 @@ SPECS = [
      "default": "sites.json", "restart": False,
      "description": "Path to the built-in sources file, relative to the app directory unless absolute. Reloaded when saved here; the worker picks it up on its next poll."},
     {"name": "CUSTOM_SITES_FILE", "group": "Server & paths", "kind": "text",
-     "default": "", "default_label": "<COVER_DIR>/_sites.json", "restart": False,
+     "default": "", "default_label": "<DATA_DIR>/_sites.json", "restart": False,
      "description": "Where sites added on the Sites page are stored. Reloaded when saved here; the worker picks it up on its next poll."},
+    {"name": "DATA_DIR", "group": "Server & paths", "kind": "text",
+     "default": "/data", "restart": True, "editable": False,
+     "description": "Persistent volume root (catalogue database, runtime-settings.json, torrents/, caches). Compose mounts the volume at /data. Read once at container start -- change it in .env together with the compose volume mapping, then recreate the containers. Shown here read-only because moving it from the browser would orphan the catalogue."},
     {"name": "COVER_DIR", "group": "Server & paths", "kind": "text",
      "default": "/data/covers", "restart": True, "editable": False,
-     "description": "Data volume directory (catalogue database, caches, this settings file). Read once at container start -- change it in .env together with the compose volume mapping, then recreate the containers. Shown here read-only because moving it from the browser would orphan the catalogue."},
+     "description": "Cover image directory (default <DATA_DIR>/covers). Explicitly setting COVER_DIR in .env selects the legacy single-root layout (DATA_DIR=COVER_DIR, e.g. COVER_DIR=/data/covers on an older volume). Read once at container start; shown here read-only."},
 ]
 SPEC_BY_NAME = {spec["name"]: spec for spec in SPECS}
 _KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 def settings_path():
-    return os.path.join(_config.COVER_DIR, "runtime-settings.json")
+    return os.path.join(_config.DATA_DIR, "runtime-settings.json")
 
 
 def _sig(path):
@@ -343,7 +349,7 @@ def apply_constants():
     sync_environ()
     _set_level(get_str("LOG_LEVEL", "INFO") or "INFO")
     mods = sys.modules
-    app = mods.get("app")
+    app = mods.get("src.app")
     if app is not None:
         app.SEARCH_PER_PAGE = max(1, get_int("SEARCH_PER_PAGE", 60))
         app.LIST_PER_IP_MIN = max(0, get_int("LIST_PER_IP_MIN", 60))
@@ -353,24 +359,24 @@ def apply_constants():
         app.REFRESH_NOW_COOLDOWN_SECONDS = max(
             0, get_int("REFRESH_NOW_COOLDOWN_SECONDS", 3600))
         app.TRUST_PROXY = get_bool("TRUST_PROXY", False)
-    catalog = mods.get("catalog")
+    catalog = mods.get("src.catalog")
     if catalog is not None:
         catalog.LIVE_SEARCH = get_bool("LIVE_SEARCH", False)
         catalog.LIVE_MIN_INTERVAL = max(0.0, get_float("LIVE_MIN_INTERVAL", 6))
         catalog.CATALOG_ONLY = get_bool("CATALOG_ONLY", True)
-    media = mods.get("media")
+    media = mods.get("src.media")
     if media is not None:
         media.COVER_MAX_AGE = get_float("COVER_MAX_AGE_DAYS", 30) * 86400
         media.NONE_RETRY = get_float("NONE_RETRY_DAYS", 7) * 86400
         media.TORRENT_CACHE_SECONDS = get_float("TORRENT_CACHE_DAYS", 30) * 86400
-    topics = mods.get("topics")
+    topics = mods.get("src.topics")
     if topics is not None:
         topics.TOPIC_REFRESH_SECONDS = get_float("TOPIC_REFRESH_DAYS", 7) * 86400
-    worker = mods.get("refresh_worker")
+    worker = mods.get("src.refresh_worker")
     if worker is not None:
         worker.POLL_SECONDS = max(5, get_int("AUTO_FETCH_POLL_SECONDS", 15))
         worker.MAX_JOBS_PER_POLL = max(1, get_int("AUTO_FETCH_JOBS_PER_POLL", 4))
-    core = mods.get("core")
+    core = mods.get("src.core")
     if core is not None:
         concurrency = max(1, get_int("UPSTREAM_CONCURRENCY", 2))
         if _APPLIED_UPSTREAM["value"] != concurrency and hasattr(core, "UPSTREAM"):
@@ -378,8 +384,8 @@ def apply_constants():
             _APPLIED_UPSTREAM["value"] = concurrency
         core.CONFIG_PATH = get_str("SITES_FILE", "sites.json") or "sites.json"
         core.CUSTOM_SITES_PATH = (
-            get_str("CUSTOM_SITES_FILE", os.path.join(_config.COVER_DIR, "_sites.json"))
-            or os.path.join(_config.COVER_DIR, "_sites.json")
+            get_str("CUSTOM_SITES_FILE", os.path.join(_config.DATA_DIR, "_sites.json"))
+            or os.path.join(_config.DATA_DIR, "_sites.json")
         )
 
 

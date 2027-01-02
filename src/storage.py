@@ -13,11 +13,21 @@ class BridgeStore:
         self.path = os.path.join(data_dir, "bridge.sqlite3")
         self._init_db()
 
+    @staticmethod
+    def _configure(db):
+        """Apply the concurrency pragmas to *every* connection, so the
+        gunicorn threads and the refresh worker (separate process) wait
+        on each other's locks instead of failing with
+        ``database is locked``."""
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
+        db.execute("PRAGMA synchronous=NORMAL").fetchone()
+        db.execute("PRAGMA busy_timeout=5000").fetchone()
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=30000")
+        self._configure(db)
         try:
             yield db
             db.commit()
@@ -28,9 +38,7 @@ class BridgeStore:
             db.close()
 
     def _init_db(self):
-        with sqlite3.connect(self.path, timeout=30) as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=NORMAL")
+        with self.connect() as db:
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS index_entries (

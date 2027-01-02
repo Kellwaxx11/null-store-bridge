@@ -1,6 +1,8 @@
 .env
 .git
 __pycache__
+**/__pycache__
 *.pyc
+*.py[cod]
 *.md
 smoke.sh

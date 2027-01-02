@@ -2,7 +2,7 @@
 
 import json, os, re, unicodedata
 from collections import Counter
-from config import COVER_DIR
+from .config import DATA_DIR
 
 EDITION_BASE = [
     ("Game of the Year Edition", r"game of the year(?: edition)?|goty(?: edition)?"),
@@ -51,7 +51,7 @@ LANG_NAMES_BASE = {
     "gre": "Greek", "heb": "Hebrew", "tha": "Thai", "fullrus": "Full Russian",
     "full rus": "Full Russian",
 }
-PATTERNS_PATH = os.path.join(COVER_DIR, "_patterns.json")
+PATTERNS_PATH = os.path.join(DATA_DIR, "_patterns.json")
 REGION_ONLY = set(REGION_BASE)
 LANG_NAMES = dict(LANG_NAMES_BASE)
 LANG_RE = re.compile("^(" + "|".join(LANG_BASE) + ")$", re.I)
@@ -126,7 +126,7 @@ def apply_patterns():
 
 
 def save_patterns(data):
-    os.makedirs(COVER_DIR, exist_ok=True)
+    os.makedirs(DATA_DIR, exist_ok=True)
     with open(PATTERNS_PATH + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(PATTERNS_PATH + ".tmp", PATTERNS_PATH)
@@ -309,7 +309,7 @@ def version_key(v):
 
 
 def alias_groups():
-    path = os.path.join(COVER_DIR, "_aliases.json")
+    path = os.path.join(DATA_DIR, "_aliases.json")
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)

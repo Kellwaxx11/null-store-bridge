@@ -12,25 +12,25 @@ from urllib.parse import urlencode
 
 from flask import abort, redirect, request
 
-import catalog
-import config as config_mod
-import core
-import media
-import official_names
-import runtime_settings
-from core import PREFIX, SITES, load_index, load_meta, store
-from views import page_html
+from . import catalog
+from . import config as config_mod
+from . import core
+from . import media
+from . import official_names
+from . import runtime_settings
+from .core import PREFIX, SITES, load_index, load_meta, store
+from .views import page_html
 
 _CACHE_ACTIONS = {"clear-covers", "update-covers", "clear-titles", "update-titles"}
 
 
 def _default_value(spec):
     key = spec["name"]
-    if key == "COVER_DIR":
-        return config_mod.COVER_DIR
+    if key in ("COVER_DIR", "DATA_DIR"):
+        return getattr(config_mod, key)
     if key == "CUSTOM_SITES_FILE":
         return runtime_settings.get_str(
-            key, os.path.join(config_mod.COVER_DIR, "_sites.json"))
+            key, os.path.join(config_mod.DATA_DIR, "_sites.json"))
     return spec.get("default", "")
 
 
@@ -42,8 +42,10 @@ def _effective(spec):
 
 
 def _default_text(spec):
+    if spec["name"] in ("COVER_DIR", "DATA_DIR"):
+        return str(getattr(config_mod, spec["name"]))
     if spec["name"] == "CUSTOM_SITES_FILE":
-        return spec.get("default_label") or "<COVER_DIR>/_sites.json"
+        return spec.get("default_label") or "<DATA_DIR>/_sites.json"
     value = spec.get("default", "")
     return value if value != "" else "(empty)"
 
@@ -337,9 +339,9 @@ def register_settings_admin(app):
             'at each field. Clearing a numeric field removes its override. Secret fields are '
             'never shown back; leave one blank to keep the current value or tick '
             '<i>Clear saved secret</i> to unset it.</p>'
-            '<p class="info">Restart-marked fields (<code>COVER_DIR</code>, '
+            '<p class="info">Restart-marked fields (<code>DATA_DIR</code>/<code>COVER_DIR</code>, '
             '<code>GUNICORN_CMD_ARGS</code>) are read when the container starts. '
-            '<code>COVER_DIR</code> is read-only here because it selects the volume itself; '
+            '<code>DATA_DIR</code>/<code>COVER_DIR</code> are read-only here because they select the volume itself; '
             'change it in <code>.env</code> together with the compose volume mapping.</p>'
             f'<p><a href="{PREFIX}/settings/">&larr; Back to settings</a></p></main>'
         )

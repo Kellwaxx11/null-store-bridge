@@ -11,7 +11,7 @@ official name instead of the release-title brackets. As a last resort
 it also consults the andshrew/PlayStation-Titles list on GitHub
 (PS4_Titles.tsv), cached on disk and refetched weekly.
 
-Names are cached per title ID under COVER_DIR/official/<TITLEID>.txt
+Names are cached per title ID under DATA_DIR/official/<TITLEID>.txt
 (an empty file means "asked, no Latin name known"; a later GitHub-list
 hit can still supersede it). A name is only cached as missing when a
 source actually answered; when every fetch fails, nothing is cached
@@ -26,10 +26,10 @@ import threading
 import time
 import unicodedata
 
-from config import COVER_DIR
-from core import LOG, UPSTREAM
-import runtime_settings
-from titles import deshout_words
+from .config import DATA_DIR
+from .core import LOG, UPSTREAM
+from . import runtime_settings
+from .titles import deshout_words
 
 ORBIS_BASE = "https://orbispatches.com/"
 SONY_API = (
@@ -48,7 +48,7 @@ GITHUB_TSV_URL = (
     "PlayStation-Titles/main/PS4_Titles.tsv"
 )
 GITHUB_CACHE_NAME = "github-PS4_Titles.tsv"
-OFFICIAL_DIR = os.path.join(COVER_DIR, "official")
+OFFICIAL_DIR = os.path.join(DATA_DIR, "official")
 CUSA_RE = re.compile(r"^CUSA\d{5}$")
 LOCK = threading.Lock()
 

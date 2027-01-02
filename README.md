@@ -23,22 +23,24 @@ The web app and the worker share one SQLite database and one data volume (`null-
 
 ### Source layout
 
+All application modules live in the `src/` package (`src/__init__.py`); the web app is `src.app:app` and the worker is `python -m src.refresh_worker`.
+
 | File | Purpose |
 | --- | --- |
-| `app.py` | Flask app, rate limiter, all routes |
-| `core.py`, `config.py` | Shared settings, `SITES`, store, caches, upstream page fetching |
-| `titles.py` | Title parsing, parser patterns, release grouping |
-| `topics.py` | Topic pages, post parsing, metadata storage, translation |
-| `catalog.py` | Listing scrape, live search, saved-index paging, grouping cache |
-| `media.py` | Covers, torrent cache, topic magnet links |
-| `magnet.py` | Magnet parsing and magnet-to-`.torrent` resolution (trackers, DHT, BEP 9 metadata) |
-| `official_names.py` | Official PS4 names by title ID (orbispatches.com, Sony store and GitHub-list fallbacks), cached per CUSA |
-| `views.py` | HTML shell, CSS, card builders |
-| `sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
-| `runtime_settings.py`, `settings_admin.py` | `/settings/` page: all env variables editable (stored as overrides in the data volume), plus covers/titles cache clear/update actions |
-| `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
-| `upstream.py` | Upstream HTTP client with browser impersonation and optional clearance cookie |
-| `refresh_worker.py` | The background worker |
+| `src/app.py` | Flask app, rate limiter, admin-token gate, all routes |
+| `src/core.py`, `src/config.py` | Shared settings/paths (`DATA_DIR`, `COVER_DIR`), `SITES`, store, caches, upstream page fetching |
+| `src/titles.py` | Title parsing, parser patterns, release grouping |
+| `src/topics.py` | Topic pages, post parsing, metadata storage, translation |
+| `src/catalog.py` | Listing scrape, live search, saved-index paging, grouping cache |
+| `src/media.py` | Covers, torrent cache, topic magnet links |
+| `src/magnet.py` | Magnet parsing and magnet-to-`.torrent` resolution (trackers, DHT, BEP 9 metadata) |
+| `src/official_names.py` | Official PS4 names by title ID (orbispatches.com, Sony store and GitHub-list fallbacks), cached per CUSA |
+| `src/views.py` | HTML shell, CSS, card builders |
+| `src/sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
+| `src/runtime_settings.py`, `src/settings_admin.py` | `/settings/` page: all env variables editable (stored as overrides in the data volume), plus covers/titles cache clear/update actions |
+| `src/storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
+| `src/upstream.py` | Upstream HTTP client with browser impersonation and optional clearance cookie |
+| `src/refresh_worker.py` | The background worker (`python -m src.refresh_worker`) |
 
 ## Quick start
 
@@ -77,7 +79,9 @@ docker compose logs -f refresh-worker
 
 All settings live in `.env` (see `.env.example` for comments). Each variable should appear once. `0` for any rate limit means unlimited.
 
-Most variables can also be changed without editing `.env` or restarting: open **`/settings/`**, which lists every variable with its description, built-in default and current source. Saving writes only the fields you changed to `runtime-settings.json` in the data volume, so they survive rebuilds and reach the refresh worker on its next poll. Precedence is: settings page override > `.env`/container env > built-in default. Clearing a numeric field removes its override; secret fields (`RT_CF_CLEARANCE`, `TRANSLATE_KEY`) are never shown back — leave blank to keep, or tick *Clear saved secret*. Two fields are marked **restart**: `COVER_DIR` (read-only on the page — it selects the volume itself; change it in `.env` with the compose volume) and `GUNICORN_CMD_ARGS` (the container's fixed startup command does not read it).
+Most variables can also be changed without editing `.env` or restarting: open **`/settings/`**, which lists every variable with its description, built-in default and current source. Saving writes only the fields you changed to `runtime-settings.json` in the data volume, so they survive rebuilds and reach the refresh worker on its next poll. Precedence is: settings page override > `.env`/container env > built-in default. Clearing a numeric field removes its override; secret fields (`RT_CF_CLEARANCE`, `TRANSLATE_KEY`) are never shown back — leave blank to keep, or tick *Clear saved secret*. Two fields are marked **restart**: `DATA_DIR`/`COVER_DIR` (read-only on the page — they select the volume layout; change them in `.env` with the compose volume) and `GUNICORN_CMD_ARGS` (the container's fixed startup command does not read it).
+
+**Admin protection:** set `ADMIN_TOKEN` (in `.env` or on `/settings/`) to require a token for `/settings/*` and `/sites/*` only. Accepted credentials are HTTP Basic Auth (any user name, the token as password), a `Bearer` token, an `X-Admin-Token` header, or an `admin_token` form/query field; unauthenticated admin requests get `401`. Catalogue, cover, download and health routes stay open for the PS4 client.
 
 The same page carries the cache buttons:
 
@@ -117,11 +121,14 @@ The same page carries the cache buttons:
 | `TRANSLATE_URL` | set by Compose | LibreTranslate address; empty disables translation |
 | `TRANSLATE_KEY` | empty | API key for a keyed LibreTranslate |
 | `LOG_LEVEL` | `INFO` | Log verbosity |
+| `ADMIN_TOKEN` | empty | When set, protects `/settings/` and `/sites/` (Basic/Bearer/header/form token); empty leaves admin pages open |
 | `TRUST_PROXY` | `0` | Set to `1` only when behind a reverse proxy to trust `X-Forwarded-For` |
-| `GUNICORN_CMD_ARGS` | unset | Extra gunicorn flags, for example `--access-logfile -` |
-| `SITES_FILE`, `COVER_DIR` | see `.env.example` | Paths; Compose sets them to match its volumes |
+| `GUNICORN_CMD_ARGS` | unset | Extra gunicorn flags, for example `--access-logfile -` (restart/command change needed) |
+| `DATA_DIR` | `/data` | Persistent volume root in compose (database, settings, torrents, caches) |
+| `COVER_DIR` | `<DATA_DIR>/covers` | Cover images; explicitly setting it selects the legacy single-root layout (`DATA_DIR=COVER_DIR`) |
+| `SITES_FILE` | `sites.json` | Built-in sources file |
 
-Keep `.env` out of version control. `RT_USERNAME`/`RT_PASSWORD`/`RT_BB_SESSION` from older setups are no longer read and can be deleted. `RT_CF_CLEARANCE`/`RT_UA` are now optional anti-bot clearance only (see “No login needed” below).
+Keep `.env` out of version control. Account-login variables from older setups are no longer read and can be deleted. `RT_CF_CLEARANCE`/`RT_UA` are optional anti-bot clearance only (see “No login needed” below).
 
 ## Endpoints
 
@@ -140,6 +147,8 @@ Keep `.env` out of version control. `RT_USERNAME`/`RT_PASSWORD`/`RT_BB_SESSION` 
 | `POST /settings/save/` | Saves changed settings as overrides in `runtime-settings.json`; applies immediately (worker on next poll) |
 | `POST /settings/cache/<clear-covers\|update-covers\|clear-titles\|update-titles>/` | Clears or updates the covers/titles cache and queues the affected games for background refill |
 | `POST /settings/reset/` | Removes all browser-saved overrides (values fall back to `.env`/defaults) |
+
+When `ADMIN_TOKEN` is set, every `/settings/*` and `/sites/*` route above requires HTTP Basic Auth (token as password), a `Bearer`/`X-Admin-Token` header, or an `admin_token` form/query field, and otherwise returns `401`. All other routes (catalogue, covers, downloads, `/health/`, `/status/`) remain open.
 
 ### Catalogue and browsing
 
@@ -184,7 +193,7 @@ RuTracker only allows `.torrent` downloads for logged-in users, but topic pages 
 
 The first server-built `.torrent` request for a game may take a few seconds while peers are found; later requests are instant from cache. If a swarm has no reachable peers, that request returns `502` and succeeds later once peers appear. You can raise the budget with `MAGNET_RESOLVE_TIMEOUT`.
 
-One exception: some networks get HTTP 403 from Cloudflare for anonymous requests (the log line is `topic magnet fetch failed … upstream returned 403`, and `/status/` shows the same `last_error`). That is anti-bot filtering, not authentication. If it happens, copy the `cf_clearance` cookie and the exact User-Agent from a real browser session on the same network into `RT_CF_CLEARANCE` / `RT_UA` in `.env` and recreate the containers. No account session (`bb_session`) is involved — the magnets remain the guest-visible ones.
+One exception: some networks get HTTP 403 from Cloudflare for anonymous requests (the log line is `topic magnet fetch failed … upstream returned 403`, and `/status/` shows the same `last_error`). That is anti-bot filtering, not authentication. If it happens, copy the `cf_clearance` cookie and the exact User-Agent from a real browser session on the same network into `RT_CF_CLEARANCE` / `RT_UA` in `.env` and recreate the containers. No account session cookie is involved — the magnets remain the guest-visible ones.
 
 ## Refresh worker
 
@@ -238,18 +247,20 @@ When `TRANSLATE_URL` is set, Cyrillic descriptions and field values are translat
 
 ## Data and backups
 
-Everything persistent is in the `null-store-bridge-data` volume, mounted at `/data/covers`:
+Everything persistent is in the `null-store-bridge-data` volume, mounted at `/data` (`DATA_DIR`); cover images live under `/data/covers` (`COVER_DIR`):
 
 | Path | Content |
 | --- | --- |
-| `bridge.sqlite3` | Catalogue index, topic metadata, job queue, refresh state |
-| `<source>_<id>.jpg` etc. | Cached covers; `.none` marks games without one |
-| `torrents/` | Cached `.torrent` files |
-| `tr_*.txt` | Translation cache |
-| `patterns.json`, `aliases.json` | Parser overrides |
-| `_sites.json` | Custom sites added via `/sites/` |
-| `runtime-settings.json` | Overrides saved on `/settings/` (contains any secrets you entered there — treat like `.env`) |
-| `official/`, `official-covers/` | Per-CUSA official name and cover caches |
+| `/data/bridge.sqlite3` | Catalogue index, topic metadata, job queue, refresh state |
+| `/data/covers/<source>_<id>.jpg` etc. | Cached covers; `.none` marks games without one |
+| `/data/torrents/` | Cached `.torrent` files |
+| `/data/_tr_*.txt` | Translation cache |
+| `/data/_patterns.json`, `/data/_aliases.json` | Parser overrides |
+| `/data/_sites.json` | Custom sites added via `/sites/` |
+| `/data/runtime-settings.json` | Overrides saved on `/settings/` (contains any secrets you entered there — treat like `.env`) |
+| `/data/official/`, `/data/covers/official-covers/` | Per-CUSA official name and cover caches |
+
+Upgrade note: volumes from the older layout (mounted at `/data/covers`, everything in that one directory) keep working — either set `COVER_DIR=/data/covers` explicitly (legacy single-root layout, `DATA_DIR=COVER_DIR`) or leave it unset and the bridge detects the existing `covers/bridge.sqlite3` and keeps using that directory as the data root. Fresh volumes use the `/data` layout above.
 
 Back up the volume before upgrades:
 
@@ -279,4 +290,4 @@ python -m pytest -q
 
 ## Security notes
 
-The bridge has no login of its own and stores no upstream account credentials. This includes `/settings/`: anyone who can reach the page can change settings, clear caches, or use a saved `RT_CF_CLEARANCE`. Secrets entered there are stored in `runtime-settings.json` in the data volume (file mode `0600`) and are never rendered back into the page. If you set `RT_CF_CLEARANCE`, treat both `.env` and `runtime-settings.json` as secrets: anyone holding them can pass Cloudflare checks from your IP until they expire. Run the bridge on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.
+The bridge stores no upstream account credentials. The admin pages (`/settings/`, `/sites/`) can optionally be protected with `ADMIN_TOKEN` (see Configuration); while it is empty they are open to anyone who can reach them, who could change settings, clear caches, or use a saved `RT_CF_CLEARANCE`. Secrets entered there are stored in `runtime-settings.json` in the data volume (file mode `0600`) and are never rendered back into the page. If you set `RT_CF_CLEARANCE`, treat both `.env` and `runtime-settings.json` as secrets: anyone holding them can pass Cloudflare checks from your IP until they expire. Run the bridge on a trusted LAN and do not forward port `8099` to the internet: anyone who can reach it can browse the catalogue and make it fetch upstream pages and resolve magnet links. If you ever expose it, put it behind a reverse proxy with authentication first.

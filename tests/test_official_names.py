@@ -4,11 +4,11 @@ import os
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-official-tests")
 
 from helpers import patch_everywhere
-import official_names
-import topics
-import views
-from storage import BridgeStore
-from titles import build_groups, parse_title
+from src import official_names
+from src import topics
+from src import views
+from src.storage import BridgeStore
+from src.titles import build_groups, parse_title
 
 
 def _orbis_page(title_id, name):

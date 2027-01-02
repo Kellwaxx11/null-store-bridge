@@ -3,9 +3,9 @@
 import re
 from html import escape
 from flask import Response
-from titles import deshout_words, lang_label
-from core import PREFIX
-from nav import site_nav_html
+from .titles import deshout_words, lang_label
+from .core import PREFIX
+from .nav import site_nav_html
 
 CSS = """
 body{font-family:sans-serif;background:#111;color:#eee;margin:16px}

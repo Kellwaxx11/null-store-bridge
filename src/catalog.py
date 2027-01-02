@@ -6,20 +6,20 @@ import threading
 from urllib.parse import quote
 from werkzeug.exceptions import HTTPException
 from bs4 import BeautifulSoup
-from titles import alias_groups
-from titles import apply_patterns
-from titles import build_groups
-from titles import unknown_tokens
-from core import LOG
-from core import store
-from core import cache
-from core import fetch
-from core import load_index
-from core import load_meta
-from media import cover_base
-from media import cover_file
-from media import official_cover_state
-import runtime_settings
+from .titles import alias_groups
+from .titles import apply_patterns
+from .titles import build_groups
+from .titles import unknown_tokens
+from .core import LOG
+from .core import store
+from .core import cache
+from .core import fetch
+from .core import load_index
+from .core import load_meta
+from .media import cover_base
+from .media import cover_file
+from .media import official_cover_state
+from . import runtime_settings
 
 TTL = 600
 LIVE_SEARCH = runtime_settings.get_bool("LIVE_SEARCH", False)

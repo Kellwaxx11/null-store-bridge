@@ -5,17 +5,16 @@ from bs4 import BeautifulSoup
 os.environ.setdefault("SECRET_PREFIX", "pytest")
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-parser-tests")
 
-import app
-from views import chips_for
-from titles import lang_label
-from titles import parse_title
-from titles import unknown_tokens
-import catalog
-import config
-import core
-import titles
-import topics
-import views
+from src import app
+from src.views import chips_for
+from src.titles import lang_label
+from src.titles import parse_title
+from src.titles import unknown_tokens
+from src import catalog
+from src import core
+from src import titles
+from src import topics
+from src import views
 
 
 def test_dark_souls_parenthesized_version_and_pipe_separator():

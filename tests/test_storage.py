@@ -1,7 +1,15 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 
-from storage import BridgeStore
+from src.storage import BridgeStore
+
+
+def test_every_connection_applies_concurrency_pragmas(tmp_path):
+    store = BridgeStore(str(tmp_path))
+    with store.connect() as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert db.execute("PRAGMA synchronous").fetchone()[0] == 1  # NORMAL
+        assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
 
 
 def test_json_migration_preserves_existing_index_and_metadata(tmp_path):

@@ -4,12 +4,12 @@ from types import SimpleNamespace
 os.environ.setdefault("COVER_DIR", "/tmp/null-store-official-cover-tests")
 
 from helpers import patch_everywhere
-import app
-import catalog
-import media
-import official_names
-import refresh_worker
-from storage import BridgeStore
+from src import app
+from src import catalog
+from src import media
+from src import official_names
+from src import refresh_worker
+from src.storage import BridgeStore
 
 ICON_WEBP = b"RIFF\x04\x00\x00\x00WEBPOFFICIAL"
 ICON_PNG = b"\x89PNGOFFICIAL"

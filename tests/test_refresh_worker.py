@@ -1,12 +1,9 @@
 from helpers import patch_everywhere
-import os
 
-import app
-import refresh_worker
-from storage import BridgeStore
-import catalog
-import config as config_mod
-import core
+from src import refresh_worker
+from src.storage import BridgeStore
+from src import catalog
+from src import core
 
 
 def test_refresh_settings_use_generic_source_configuration():
@@ -173,7 +170,7 @@ def test_fetch_listing_purges_previously_indexed_pinned_rows(monkeypatch, tmp_pa
 
 
 def test_schedule_items_enqueues_official_name_for_known_cusa(monkeypatch, tmp_path):
-    import official_names
+    from src import official_names
 
     store = BridgeStore(str(tmp_path))
     patch_everywhere(monkeypatch, "store", store)
@@ -194,7 +191,7 @@ def test_schedule_items_enqueues_official_name_for_known_cusa(monkeypatch, tmp_p
 
 
 def test_schedule_items_enqueues_official_when_github_list_has_name(monkeypatch, tmp_path):
-    import official_names
+    from src import official_names
 
     store = BridgeStore(str(tmp_path))
     patch_everywhere(monkeypatch, "store", store)

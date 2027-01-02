@@ -3,8 +3,8 @@
 import time
 from html import escape
 
-from core import PREFIX, SITES, load_index, store
-from views import page_html
+from .core import PREFIX, SITES, load_index, store
+from .views import page_html
 
 
 def _ago(ts):

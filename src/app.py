@@ -1,4 +1,4 @@
-import os, re, time, threading
+import hmac, os, re, time, threading
 from collections import (
     defaultdict,
     deque,
@@ -10,8 +10,8 @@ from urllib.parse import (
 )
 from flask import Flask, Response, abort, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException
-from config import COVER_DIR
-from titles import (
+from .config import COVER_DIR, DATA_DIR
+from .titles import (
     apply_patterns,
     parse_title,
     read_patterns,
@@ -19,14 +19,14 @@ from titles import (
     unknown_tokens,
     version_key,
 )
-from core import (
+from .core import (
     LOG,
     store,
     fetch,
     load_index,
     load_meta,
 )
-from topics import (
+from .topics import (
     LABELS,
     meta_desc,
     translated_topic_waiting,
@@ -34,13 +34,13 @@ from topics import (
     tr_known,
     translated_topic,
 )
-from core import (
+from .core import (
     PREFIX,
     SITES,
     ID_OK,
 )
-import runtime_settings
-from media import (
+from . import runtime_settings
+from .media import (
     COVER_MAX_AGE,
     NONE_RETRY,
     torrent_cached,
@@ -54,7 +54,7 @@ from media import (
     materialize_official,
     same_cover_file,
 )
-from catalog import (
+from .catalog import (
     patterns_lock,
     refresh_parser,
     live_search,
@@ -63,7 +63,7 @@ from catalog import (
     pick_cover_member,
     activity_of,
 )
-from views import (
+from .views import (
     COPY_SCRIPT,
     TR_SCRIPT,
     CHECK_SCRIPT,
@@ -98,8 +98,9 @@ MIME_BY_EXT = {
 apply_patterns()
 
 
+os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(COVER_DIR, exist_ok=True)
-store.migrate_json_once(SITES, COVER_DIR)
+store.migrate_json_once(SITES, DATA_DIR)
 app = Flask(__name__)
 hits = defaultdict(deque)
 lock = threading.Lock()
@@ -130,6 +131,61 @@ def client_ip():
         if fwd:
             return fwd.split(",")[0].strip()
     return request.remote_addr or "unknown"
+
+
+def _is_admin_path(path):
+    return (
+        path == f"{PREFIX}/settings" or path.startswith(f"{PREFIX}/settings/")
+        or path == f"{PREFIX}/sites" or path.startswith(f"{PREFIX}/sites/")
+    )
+
+
+def _admin_token():
+    return runtime_settings.get_str("ADMIN_TOKEN", "")
+
+
+def _token_matches(candidate):
+    token = _admin_token()
+    return bool(token and candidate and hmac.compare_digest(str(candidate), token))
+
+
+def _admin_authorized():
+    """True when ADMIN_TOKEN is unset (admin pages open) or the request
+    carries the token as HTTP Basic password (any user name), a Bearer /
+    X-Admin-Token header, or an admin_token form/query field."""
+    if not _admin_token():
+        return True
+    auth = request.authorization
+    if auth is not None and auth.type == "basic":
+        if _token_matches(auth.password) or _token_matches(auth.username):
+            return True
+    header = request.headers.get("Authorization", "")
+    if header.lower().startswith("bearer ") and _token_matches(header[7:].strip()):
+        return True
+    if _token_matches(request.headers.get("X-Admin-Token", "")):
+        return True
+    if _token_matches(request.form.get("admin_token", "")):
+        return True
+    if _token_matches(request.form.get("token", "")):
+        return True
+    if _token_matches(request.args.get("admin_token", "")):
+        return True
+    if _token_matches(request.args.get("token", "")):
+        return True
+    return False
+
+
+@app.before_request
+def admin_auth():
+    # Only the admin UIs are gated; catalogue/media/health stay open so
+    # the PS4 client (which sends no credentials) keeps working.
+    if _is_admin_path(request.path) and not _admin_authorized():
+        return Response(
+            "Unauthorized",
+            status=401,
+            headers={"WWW-Authenticate": 'Basic realm="NULL_store Bridge admin", charset="UTF-8"'},
+        )
+    return None
 
 
 @app.before_request
@@ -831,19 +887,19 @@ def refresh_now(name):
     store.update_state(name, latest_at=0, manual_refresh=time.time())
     return redirect(request.referrer or f"{PREFIX}/{name}/games/", code=303)
 
-from home import register_home  # noqa: E402
+from .home import register_home  # noqa: E402
 
 register_home(app)
 
-from unify import register_unify  # noqa: E402
+from .unify import register_unify  # noqa: E402
 
 register_unify(app)
 
-from sites_admin import register_sites_admin  # noqa: E402
+from .sites_admin import register_sites_admin  # noqa: E402
 
 register_sites_admin(app)
 
-from settings_admin import register_settings_admin  # noqa: E402
+from .settings_admin import register_settings_admin  # noqa: E402
 
 register_settings_admin(app)
 runtime_settings.apply_constants()

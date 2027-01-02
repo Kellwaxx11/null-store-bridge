@@ -4,7 +4,7 @@ from html import escape
 
 from flask import has_request_context, request
 
-from core import PREFIX, SITES
+from .core import PREFIX, SITES
 
 STYLE = (
     "<style>"

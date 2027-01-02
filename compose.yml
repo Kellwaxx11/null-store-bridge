@@ -9,7 +9,7 @@ services:
     ports:
       - "8099:8099"
     volumes:
-      - bridge-data:/data/covers
+      - bridge-data:/data
     healthcheck:
       test:
         - CMD
@@ -25,10 +25,10 @@ services:
     image: ghcr.io/kellwaxx11/null-store-bridge:latest
     container_name: null-store-refresh
     restart: unless-stopped
-    command: ["python", "refresh_worker.py"]
+    command: ["python", "-m", "src.refresh_worker"]
     env_file: .env
     volumes:
-      - bridge-data:/data/covers
+      - bridge-data:/data
     depends_on:
       null-store-bridge:
         condition: service_healthy
