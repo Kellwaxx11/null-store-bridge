@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests as cr
 from config import COVER_DIR
 from titles import parse_title
+import official_names
 from core import LOG, cache, get_meta, load_index, load_meta, store, topic_page
 
 TOPIC_REFRESH_SECONDS = float(os.environ.get("TOPIC_REFRESH_DAYS", "7")) * 86400
@@ -131,7 +132,28 @@ def save_meta(name, iid, fields, flush=True, desc=None, topic_title=None):
         if key and key != "Description":
             en[key] = tr_known(value)
     cusa = sorted(set(re.findall(r"CUSA\d{5}", " ".join(v for _l, v in fields))))
-    store.save_meta(name, iid, en, cusa, desc or "", topic_title or "")
+    # Keep a previously resolved official name in sync (cache-only here;
+    # the worker resolves new names in the background).
+    official = official_names.cached_for(cusa) if official_names.enabled() else ""
+    store.save_meta(name, iid, en, cusa, desc or "", topic_title or "",
+                    official_name=official or None)
+
+
+def resolve_official_name(name, iid):
+    """Resolve and store the official (orbispatches/Sony) name for the
+    topic's title IDs. Returns the name, or "" when none is known."""
+    if not official_names.enabled():
+        return ""
+    meta = get_meta(name, iid) or {}
+    if meta.get("official_name"):
+        return meta["official_name"]
+    cusas = meta.get("cusa") or []
+    if not cusas:
+        return ""
+    found = official_names.resolve_for(cusas)
+    if found:
+        store.save_meta(name, iid, {}, list(cusas), "", "", official_name=found)
+    return found
 
 
 def ensure_meta(name, site, iid, flush=True, force=False):

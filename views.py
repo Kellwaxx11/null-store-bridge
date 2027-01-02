@@ -216,6 +216,9 @@ def clean_card(name, iid, p, size, has_cover, href=None, cover_id=None, extra=No
     )
     size_html = f'<span class="card-size">{escape(size)}</span>' if size else ""
     source_meta = source_meta or {}
+    # Official name (orbispatches/Sony, resolved by title ID) when known;
+    # this is the text NULL_store reads as the game title.
+    display_title = (source_meta.get("official_name") or "").strip() or p.get("name", "")
     release = {
         "platform": p.get("platform", ""),
         "edition": p.get("edition", ""),
@@ -234,7 +237,7 @@ def clean_card(name, iid, p, size, has_cover, href=None, cover_id=None, extra=No
     )
     return (
         f'<article class="card" {attrs}><a href="{target}">{img}'
-        f'<span class="card-title">{escape(p["name"])}</span>{title_details}'
+        f'<span class="card-title">{escape(display_title)}</span>{title_details}'
         f"{chips_html(chips)}</a>{size_html}</article>"
     )
 

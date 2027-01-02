@@ -347,7 +347,10 @@ def games(name, page=1):
             found = [
                 (i, v[0], v[1], activity_of(v))
                 for i, v in idx.items()
-                if isinstance(v, (list, tuple)) and v and all(t in v[0].lower() for t in toks)
+                if isinstance(v, (list, tuple)) and v and all(
+                    t in (v[0] + " " + ((source_meta.get(i) or {}).get("official_name") or "")).lower()
+                    for t in toks
+                )
             ]
             found.sort(
                 key=lambda x: (x[3], int(x[0]) if x[0].isdigit() else 0), reverse=True

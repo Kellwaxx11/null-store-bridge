@@ -43,6 +43,7 @@ class BridgeStore:
                     site TEXT NOT NULL, iid TEXT NOT NULL,
                     fields_json TEXT NOT NULL DEFAULT '{}', cusa_json TEXT NOT NULL DEFAULT '[]',
                     description TEXT NOT NULL DEFAULT '', topic_title TEXT NOT NULL DEFAULT '',
+                    official_name TEXT NOT NULL DEFAULT '',
                     updated_at REAL NOT NULL,
                     PRIMARY KEY(site, iid)
                 );
@@ -66,6 +67,11 @@ class BridgeStore:
             if "activity_at" not in columns:
                 db.execute(
                     "ALTER TABLE index_entries ADD COLUMN activity_at REAL NOT NULL DEFAULT 0"
+                )
+            meta_columns = {row[1] for row in db.execute("PRAGMA table_info(topic_meta)")}
+            if "official_name" not in meta_columns:
+                db.execute(
+                    "ALTER TABLE topic_meta ADD COLUMN official_name TEXT NOT NULL DEFAULT ''"
                 )
 
     def migrate_json_once(self, sites, data_dir):
@@ -170,6 +176,7 @@ class BridgeStore:
                 "cusa": cusa if isinstance(cusa, list) else [],
                 "description": row["description"],
                 "topic_title": row["topic_title"],
+                "official_name": row["official_name"] or "",
                 "_updated_at": row["updated_at"],
             }
         return result
@@ -198,6 +205,7 @@ class BridgeStore:
             "cusa": cusa if isinstance(cusa, list) else [],
             "description": row["description"],
             "topic_title": row["topic_title"],
+            "official_name": row["official_name"] or "",
             "_updated_at": row["updated_at"],
         }
 
@@ -219,12 +227,13 @@ class BridgeStore:
             ).fetchone()
         return float(row[0] or 0)
 
-    def save_meta(self, site, iid, fields, cusa, description, topic_title):
+    def save_meta(self, site, iid, fields, cusa, description, topic_title, official_name=None):
         now = time.time()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute(
-                "SELECT fields_json,cusa_json,description,topic_title FROM topic_meta WHERE site=? AND iid=?",
+                "SELECT fields_json,cusa_json,description,topic_title,official_name"
+                " FROM topic_meta WHERE site=? AND iid=?",
                 (site, str(iid)),
             ).fetchone()
             old_fields, old_cusa = {}, []
@@ -237,17 +246,23 @@ class BridgeStore:
             merged_fields = dict(old_fields) if isinstance(old_fields, dict) else {}
             merged_fields.update(fields)
             merged_cusa = sorted(set((old_cusa if isinstance(old_cusa, list) else []) + list(cusa)))
+            merged_official = (
+                str(official_name) if official_name is not None
+                else ((old["official_name"] or "") if old else "")
+            )
             db.execute(
                 """INSERT INTO topic_meta
-                   (site,iid,fields_json,cusa_json,description,topic_title,updated_at)
-                   VALUES(?,?,?,?,?,?,?)
+                   (site,iid,fields_json,cusa_json,description,topic_title,official_name,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?)
                    ON CONFLICT(site,iid) DO UPDATE SET fields_json=excluded.fields_json,
                    cusa_json=excluded.cusa_json,description=excluded.description,
-                   topic_title=excluded.topic_title,updated_at=excluded.updated_at""",
+                   topic_title=excluded.topic_title,official_name=excluded.official_name,
+                   updated_at=excluded.updated_at""",
                 (site, str(iid), json.dumps(merged_fields, ensure_ascii=False),
                  json.dumps(merged_cusa, ensure_ascii=False),
                  description or (old["description"] if old else ""),
-                 topic_title or (old["topic_title"] if old else ""), now),
+                 topic_title or (old["topic_title"] if old else ""),
+                 merged_official, now),
             )
 
     def enqueue(self, site, iid, kind, due=None):

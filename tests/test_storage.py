@@ -59,6 +59,37 @@ def test_delete_entries_removes_index_meta_and_jobs_for_site_only(tmp_path):
     assert store.job_exists("other", "222", "topic") is True
 
 
+def test_official_name_saved_preserved_and_migrated(tmp_path):
+    import sqlite3
+
+    # A pre-official_name database gains the column on open.
+    path = tmp_path / "bridge.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE topic_meta (site TEXT NOT NULL, iid TEXT NOT NULL,"
+            " fields_json TEXT NOT NULL DEFAULT '{}', cusa_json TEXT NOT NULL DEFAULT '[]',"
+            " description TEXT NOT NULL DEFAULT '', topic_title TEXT NOT NULL DEFAULT '',"
+            " updated_at REAL NOT NULL, PRIMARY KEY(site, iid))"
+        )
+        db.execute(
+            "INSERT INTO topic_meta VALUES('example','42','{}','[\"CUSA53342\"]','','',1.0)"
+        )
+    store = BridgeStore(str(tmp_path))
+    assert store.load_meta("example")["42"]["official_name"] == ""
+
+    store.save_meta("example", "42", {"Genre": "Action"}, ["CUSA53342"], "", "",
+                    official_name="Absolum")
+    meta = store.load_meta("example")["42"]
+    assert meta["official_name"] == "Absolum"
+    assert store.get_meta("example", "42")["official_name"] == "Absolum"
+
+    # A plain save (official_name=None) preserves the resolved name.
+    store.save_meta("example", "42", {"Genre": "RPG"}, ["CUSA53342"], "", "")
+    meta = store.load_meta("example")["42"]
+    assert meta["official_name"] == "Absolum"
+    assert meta["fields"] == {"Genre": "RPG"}
+
+
 def test_metadata_saves_merge_fields_without_losing_description(tmp_path):
     first = BridgeStore(str(tmp_path))
     second = BridgeStore(str(tmp_path))

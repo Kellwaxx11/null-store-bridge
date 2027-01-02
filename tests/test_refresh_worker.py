@@ -172,6 +172,42 @@ def test_fetch_listing_purges_previously_indexed_pinned_rows(monkeypatch, tmp_pa
     assert store.job_exists("example", "222", "topic") is False
 
 
+def test_schedule_items_enqueues_official_name_for_known_cusa(monkeypatch, tmp_path):
+    import official_names
+
+    store = BridgeStore(str(tmp_path))
+    patch_everywhere(monkeypatch, "store", store)
+    patch_everywhere(monkeypatch, "COVER_DIR", str(tmp_path))
+    monkeypatch.setattr(official_names, "OFFICIAL_DIR", str(tmp_path / "official"))
+    store.save_meta("example", "333", {}, ["CUSA53342"], "", "")
+    config = {"enrichment_batch": 10, "topic_seconds": 86400, "cover_seconds": 86400}
+
+    refresh_worker.schedule_items("example", {}, [("333", "Game", "1 GB")], config)
+
+    job = store.claim_job()
+    assert job is not None and job["kind"] == "official" and job["iid"] == "333"
+
+    # Once the name (or a known-none) is cached, no more official jobs.
+    official_names._store_name("CUSA53342", "")
+    refresh_worker.schedule_items("example", {}, [("333", "Game", "1 GB")], config)
+    assert store.claim_job() is None
+
+
+def test_run_job_official_kind_resolves_name(monkeypatch, tmp_path):
+    store = BridgeStore(str(tmp_path))
+    patch_everywhere(monkeypatch, "store", store)
+    monkeypatch.setitem(core.SITES, "example", {"id": "example"})
+    seen = []
+    monkeypatch.setattr(refresh_worker.topics_mod, "resolve_official_name",
+                        lambda name, iid: seen.append((name, iid)) or "Absolum")
+    store.enqueue("example", "333", "official")
+
+    refresh_worker.run_job(store.claim_job())
+
+    assert seen == [("example", "333")]
+    assert store.job_exists("example", "333", "official") is False
+
+
 def test_from_index_orders_by_activity_then_topic_id(monkeypatch, tmp_path):
     store = BridgeStore(str(tmp_path))
     patch_everywhere(monkeypatch, "store", store)

@@ -331,6 +331,10 @@ def build_groups(entries, meta, manual):
         members.sort(key=lambda i: int(i) if i.isdigit() else 0, reverse=True)
         names = Counter(parsed[i]["name"] for i in members)
         top = max(names.items(), key=lambda kv: (kv[1], -len(kv[0])))[0]
+        official = [meta.get(i, {}).get("official_name") for i in members]
+        official = [o.strip() for o in official if o and o.strip()]
+        if official:
+            top = Counter(official).most_common(1)[0][0]
         g = {
             "id": members[0],
             "name": top,

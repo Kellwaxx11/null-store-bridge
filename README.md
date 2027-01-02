@@ -5,6 +5,7 @@ A configurable source bridge for [NULL_store](https://github.com/Kellwaxx11/null
 - Fast: pages are served from a local SQLite catalogue, never from a live upstream request.
 - Polite: a separate worker refreshes the catalogue slowly in the background.
 - Readable: release titles are parsed into platform, edition, region, languages and version, and releases of the same game are grouped.
+- Official names: each game's PS4 title ID (CUSA…) is resolved to its clean official name from orbispatches.com — the same source NULL_store-PS4 uses — with the PlayStation Store API as fallback; cards then show e.g. “Gran Turismo 7” instead of the bracket-heavy release title. Disable with `OFFICIAL_NAMES=0`.
 - Translated: Russian descriptions and field values are machine-translated with a local LibreTranslate container.
 
 ## Architecture
@@ -30,6 +31,7 @@ The web app and the worker share one SQLite database and one data volume (`null-
 | `catalog.py` | Listing scrape, live search, saved-index paging, grouping cache |
 | `media.py` | Covers, torrent cache, topic magnet links |
 | `magnet.py` | Magnet parsing and magnet-to-`.torrent` resolution (trackers, DHT, BEP 9 metadata) |
+| `official_names.py` | Official PS4 names by title ID (orbispatches.com, Sony store fallback), cached per CUSA |
 | `views.py` | HTML shell, CSS, card builders |
 | `sites_admin.py` | `/sites/` web UI for custom sites and `null-store-ps4` JSON export |
 | `storage.py` | SQLite persistence (index, metadata, job queue, refresh state) |
@@ -87,6 +89,7 @@ All settings live in `.env` (see `.env.example` for comments). Each variable sho
 | `AUTO_FETCH_POLL_SECONDS` | `15` | Worker polling interval |
 | `AUTO_FETCH_JOBS_PER_POLL` | `4` | Jobs started per poll |
 | `TOPIC_REFRESH_DAYS` | `7` | Default topic metadata age limit (site setting wins) |
+| `OFFICIAL_NAMES` | `1` | Resolve official PS4 names by title ID for card titles; `0` keeps parsed release titles |
 | `UPSTREAM_CONCURRENCY` | `2` | Simultaneous upstream requests |
 | `COVER_MAX_AGE_DAYS` | `30` | Cover re-download age |
 | `NONE_RETRY_DAYS` | `7` | Retry delay for games without a cover |

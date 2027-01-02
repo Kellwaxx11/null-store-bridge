@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import catalog
 import core
 import media
+import official_names
 import topics as topics_mod
 
 LOG = logging.getLogger("null_store.refresh")
@@ -35,7 +36,7 @@ def settings(site):
 def schedule_items(name, site, items, config):
     now = time.time()
     meta = core.load_meta(name)
-    topics = covers = 0
+    topics = covers = officials = 0
     for iid, _title, _size in items:
         saved = meta.get(iid) or {}
         updated = float(saved.get("_updated_at", 0))
@@ -44,6 +45,13 @@ def schedule_items(name, site, items, config):
                 not core.store.job_exists(name, iid, "topic")):
             core.store.enqueue(name, iid, "topic")
             topics += 1
+        cusas = saved.get("cusa") or []
+        if (official_names.enabled() and cusas and not saved.get("official_name")
+                and officials < config["enrichment_batch"]
+                and any(not official_names.cached_name(c)[0] for c in cusas)
+                and not core.store.job_exists(name, iid, "official")):
+            core.store.enqueue(name, iid, "official")
+            officials += 1
         if site.get("cover"):
             base = media.cover_base(name, iid)
             existing = media.cover_file(base)
@@ -124,6 +132,9 @@ def run_job(job):
     try:
         if job["kind"] == "topic":
             topics_mod.ensure_meta(name, site, job["iid"], force=True)
+            topics_mod.resolve_official_name(name, job["iid"])
+        elif job["kind"] == "official":
+            topics_mod.resolve_official_name(name, job["iid"])
         elif job["kind"] == "cover":
             media.get_cover(name, site, job["iid"])
         else:
